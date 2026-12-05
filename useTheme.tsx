@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
 import { useColorScheme } from 'react-native';
+import { useThemeSettings } from './ThemeProvider';
+import { getPreset } from './src/theme/presets';
 
 export interface Theme {
   isDarkMode: boolean;
@@ -64,23 +66,16 @@ export interface Theme {
 
 export const useTheme = (): Theme => {
   const colorScheme = useColorScheme();
-  const isDarkMode = colorScheme === 'dark';
+  const { presetId, mode } = useThemeSettings();
+  const isDarkMode = mode === 'system' ? colorScheme === 'dark' : mode === 'dark';
 
   return useMemo(() => {
-  // Modern color palette
+  // Brand colors come from the user's chosen preset (Profile → Appearance).
+  const preset = getPreset(presetId);
+  const lightBrand = preset.light;
+  const darkBrand = preset.dark;
+
   const brandColors = {
-    // Primary gradient - Modern purple to blue
-    purple: '#8B5CF6',
-    purpleLight: '#A78BFA',
-    purpleDark: '#7C3AED',
-    blue: '#3B82F6',
-    blueLight: '#60A5FA',
-    blueDark: '#2563EB',
-    
-    // Secondary colors - Warm accent
-    orange: '#F59E0B',
-    orangeLight: '#FCD34D',
-    orangeDark: '#D97706',
     
     // Success colors
     green: '#10B981',
@@ -101,11 +96,11 @@ export const useTheme = (): Theme => {
 
   const lightTheme = {
     // Primary brand colors
-    primary: brandColors.purple,
-    primaryLight: brandColors.purpleLight,
-    primaryDark: brandColors.purpleDark,
-    secondary: brandColors.orange,
-    accent: brandColors.blue,
+    primary: lightBrand.primary,
+    primaryLight: lightBrand.primaryLight,
+    primaryDark: lightBrand.primaryDark,
+    secondary: lightBrand.secondary,
+    accent: lightBrand.accent,
     
     // Background colors
     background: '#FFFFFF',
@@ -126,7 +121,7 @@ export const useTheme = (): Theme => {
     // Border colors
     border: '#E5E7EB',
     borderLight: '#F3F4F6',
-    borderFocus: brandColors.purple,
+    borderFocus: lightBrand.primary,
     
     // Status colors
     success: brandColors.green,
@@ -139,8 +134,8 @@ export const useTheme = (): Theme => {
     infoLight: brandColors.cyanLight,
     
     // Button colors
-    buttonPrimary: brandColors.purple,
-    buttonPrimaryPressed: brandColors.purpleDark,
+    buttonPrimary: lightBrand.primary,
+    buttonPrimaryPressed: lightBrand.primaryDark,
     buttonSecondary: '#F3F4F6',
     buttonSecondaryPressed: '#E5E7EB',
     buttonTertiary: 'transparent',
@@ -152,18 +147,18 @@ export const useTheme = (): Theme => {
     shimmer: '#F3F4F6',
     
     // Gradient colors
-    gradientPrimary: [brandColors.purple, brandColors.blue],
-    gradientSecondary: [brandColors.orange, brandColors.yellow],
+    gradientPrimary: [lightBrand.primary, lightBrand.accent],
+    gradientSecondary: [lightBrand.secondary, lightBrand.secondaryAlt],
     gradientCard: ['#FFFFFF', '#F8FAFC'],
   };
 
   const darkTheme = {
     // Primary brand colors
-    primary: brandColors.purpleLight,
-    primaryLight: '#C4B5FD',
-    primaryDark: brandColors.purple,
-    secondary: brandColors.orangeLight,
-    accent: brandColors.blueLight,
+    primary: darkBrand.primary,
+    primaryLight: darkBrand.primaryLight,
+    primaryDark: darkBrand.primaryDark,
+    secondary: darkBrand.secondary,
+    accent: darkBrand.accent,
     
     // Background colors
     background: '#0F172A',
@@ -184,7 +179,7 @@ export const useTheme = (): Theme => {
     // Border colors
     border: '#334155',
     borderLight: '#475569',
-    borderFocus: brandColors.purpleLight,
+    borderFocus: darkBrand.primary,
     
     // Status colors
     success: brandColors.greenLight,
@@ -197,8 +192,8 @@ export const useTheme = (): Theme => {
     infoLight: '#A7F3D0',
     
     // Button colors
-    buttonPrimary: brandColors.purpleLight,
-    buttonPrimaryPressed: brandColors.purple,
+    buttonPrimary: darkBrand.primary,
+    buttonPrimaryPressed: darkBrand.primaryDark,
     buttonSecondary: '#334155',
     buttonSecondaryPressed: '#475569',
     buttonTertiary: 'transparent',
@@ -210,8 +205,8 @@ export const useTheme = (): Theme => {
     shimmer: '#334155',
     
     // Gradient colors
-    gradientPrimary: [brandColors.purpleLight, brandColors.blueLight],
-    gradientSecondary: [brandColors.orangeLight, brandColors.yellowLight],
+    gradientPrimary: [darkBrand.primary, darkBrand.accent],
+    gradientSecondary: [darkBrand.secondary, darkBrand.secondaryAlt],
     gradientCard: ['#1E293B', '#334155'],
   };
 
@@ -219,5 +214,5 @@ export const useTheme = (): Theme => {
       isDarkMode,
       colors: isDarkMode ? darkTheme : lightTheme,
     };
-  }, [isDarkMode]);
+  }, [isDarkMode, presetId]);
 };

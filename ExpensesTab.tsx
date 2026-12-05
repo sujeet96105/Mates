@@ -315,20 +315,36 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
       fontSize: 16,
       color: colors.text,
     },
-    sessionHeader: { flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'flex-start', marginBottom: 12, flexWrap: 'wrap' as const },
-    sessionBadge: { paddingVertical: 8, paddingHorizontal: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.borderLight, maxWidth: '100%', flexShrink: 1 },
-    sessionActions: { flexDirection: 'row', flexShrink: 0, flexWrap: 'wrap' as const, gap: 8, marginTop: 8, alignItems: 'center' },
-    sessionBtn: { 
-      backgroundColor: colors.surface,
-      borderWidth: 1, 
-      borderColor: colors.border, 
-      paddingVertical: 8,
-      marginTop: 10, 
+    // Responsive: badge shrinks/ellipsizes and the buttons wrap below it on narrow or large-font screens.
+    sessionHeader: { width: '100%' },
+    sessionTitle: { paddingRight: 36 },
+    sessionRow: { flexDirection: 'row', flexWrap: 'wrap' as const, alignItems: 'center', gap: 8 },
+    sessionBadge: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 140,
+      minWidth: 0,
+      justifyContent: 'center',
+      paddingVertical: 9,
       paddingHorizontal: 12,
-      marginRight: 8,
-      borderRadius: 10 
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
     },
-    sessionBtnText: { color: colors.text, fontWeight: '600' },
+    sessionBadgeText: { color: colors.text, fontWeight: '600', fontSize: 15, includeFontPadding: false },
+    sessionActions: { flexDirection: 'row', flexShrink: 0, gap: 8, alignItems: 'center' },
+    sessionBtn: {
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 9,
+      paddingHorizontal: 14,
+      borderRadius: 10,
+    },
+    sessionBtnText: { color: colors.text, fontWeight: '600', fontSize: 14, includeFontPadding: false },
     topRightIcon: { position: 'absolute', top: 12, right: 12 },
     modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 16 },
     modalCard: { width: '92%', backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.borderLight },
@@ -591,21 +607,22 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
             </View>
           
             <View style={styles.sessionHeader}>
-              <View>
-                <Text style={styles.filterTitle}>Active Session</Text>
+              {/* Leave room for the filter icon pinned to the card's top-right corner. */}
+              <Text style={[styles.filterTitle, styles.sessionTitle]}>Active Session</Text>
+              <View style={styles.sessionRow}>
                 <View style={styles.sessionBadge}>
-                  <Text style={{ color: colors.text, fontWeight: '600' }}>
+                  <Text style={styles.sessionBadgeText} numberOfLines={1} ellipsizeMode="tail">
                     {activeSessionName}
                   </Text>
                 </View>
-              </View>
-              <View style={styles.sessionActions}>
-                <TouchableOpacity style={styles.sessionBtn} onPress={() => setShowSessionModal(true)}>
-                  <Text style={styles.sessionBtnText}>Change</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.sessionBtn} onPress={() => { setNewSessionName(''); setNewSessionType('Personal'); setShowSessionModal(true); }}>
-                  <Text style={styles.sessionBtnText}>New</Text>
-                </TouchableOpacity>
+                <View style={styles.sessionActions}>
+                  <TouchableOpacity style={styles.sessionBtn} onPress={() => setShowSessionModal(true)}>
+                    <Text style={styles.sessionBtnText} numberOfLines={1}>Change</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sessionBtn} onPress={() => { setNewSessionName(''); setNewSessionType('Personal'); setShowSessionModal(true); }}>
+                    <Text style={styles.sessionBtnText} numberOfLines={1}>New</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           </View>

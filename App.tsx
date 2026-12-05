@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   Modal,
   ScrollView,
-  useColorScheme,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -32,6 +31,7 @@ import Share from 'react-native-share';
 import { AppMessageProvider, useAppMessage } from './AppMessage';
 import ErrorBoundary from './ErrorBoundary';
 import { BubbleProvider } from './BubbleProvider';
+import { ThemeProvider } from './ThemeProvider';
 import { createAppStyles } from './App.styles';
 import LogoutSvg from './components/icons/LogoutSvg';
 // Custom Logout SVG icon using provided path data
@@ -48,10 +48,19 @@ const rootStyles = StyleSheet.create({
 
 // Main App component
 export default function App() {
-  const scheme = useColorScheme();
-  const isDark = scheme === 'dark';
-  // Use the same background color as defined in the theme (useTheme.tsx)
-  const backgroundColor = isDark ? '#0F172A' : '#FFFFFF';
+  return (
+    <ErrorBoundary>
+      <ThemeProvider>
+        <AppRoot />
+      </ThemeProvider>
+    </ErrorBoundary>
+  );
+}
+
+function AppRoot() {
+  // Follows the user's Appearance choice (Profile) as well as the system setting.
+  const { isDarkMode: isDark, colors } = useTheme();
+  const backgroundColor = colors.background;
 
   return (
     <ErrorBoundary>

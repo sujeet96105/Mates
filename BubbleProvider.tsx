@@ -1,9 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, AppStateStatus, DeviceEventEmitter, Platform } from 'react-native';
+import { AppState, AppStateStatus, DeviceEventEmitter, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from './AuthProvider';
 import { useAppState } from './AppStateProvider';
 import { useAppMessage } from './AppMessage';
+import { useTheme } from './useTheme';
 import FloatingBubble, { BubbleEvents } from './src/native/FloatingBubble';
 import { syncBubbleQueue } from './src/bubble/syncBubbleQueue';
 
@@ -17,6 +18,10 @@ interface BubbleContextValue {
   bubbleEnabled: boolean;
   isLoading: boolean;
   onToggle: (value: boolean) => Promise<void>;
+  /** Battery optimisation is on, so some phones may stop the bubble when the app is swiped away. */
+  batteryRestricted: boolean;
+  /** Opens the app's system settings so the user can allow background activity. */
+  openBatterySettings: () => void;
 }
 
 const BubbleContext = createContext<BubbleContextValue | undefined>(undefined);
@@ -33,12 +38,18 @@ const BubbleContext = createContext<BubbleContextValue | undefined>(undefined);
 export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading: authLoading } = useAuth();
   const { activeSessionId, categories, friends } = useAppState();
-  const { showMessage } = useAppMessage();
+  const { showMessage, confirm } = useAppMessage();
+  const { colors, isDarkMode } = useTheme();
 
   const isSupported = FloatingBubble.isSupported();
   const [bubbleEnabled, setBubbleEnabled] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const awaitingPermissionRef = useRef(false);
+  const [batteryRestricted, setBatteryRestricted] = useState(false);
+
+  const refreshBattery = useCallback(async () => {
+    setBatteryRestricted(!(await FloatingBubble.isIgnoringBatteryOptimizations()));
+  }, []);
 
   // Latest values for native event callbacks (avoids stale closures).
   const latest = useRef({ user, bubbleEnabled });
@@ -91,12 +102,28 @@ export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [isSupported, authLoading, user, activeSessionId, categories, friends]);
 
+  // ── Match the bubble to the app theme (preset + light/dark) ─────────────
+  useEffect(() => {
+    if (!isSupported) return;
+    FloatingBubble.setTheme(colors.primary, colors.accent, isDarkMode);
+  }, [isSupported, colors.primary, colors.accent, isDarkMode]);
+
   // ── Start / stop the service ────────────────────────────────────────────
   useEffect(() => {
     if (!isSupported || isLoading || authLoading) return;
     if (user && bubbleEnabled) FloatingBubble.startBubble();
     else FloatingBubble.stopBubble();
   }, [isSupported, isLoading, authLoading, user, bubbleEnabled]);
+
+  // ── Battery optimisation status (checked when the bubble is on) ──────────
+  useEffect(() => {
+    if (!isSupported || !bubbleEnabled) return;
+    refreshBattery().catch(() => {});
+  }, [isSupported, bubbleEnabled, refreshBattery]);
+
+  const openBatterySettings = useCallback(() => {
+    FloatingBubble.openAppSettings();
+  }, []);
 
   // ── Turned off from the notification ────────────────────────────────────
   useEffect(() => {
@@ -127,14 +154,24 @@ export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!isSupported) return;
     const sub = AppState.addEventListener('change', async (state: AppStateStatus) => {
       if (state !== 'active') return;
+      refreshBattery().catch(() => {});
       const granted = await FloatingBubble.canDrawOverlays();
       if (awaitingPermissionRef.current) {
         awaitingPermissionRef.current = false;
         if (granted) {
           setEnabledEverywhere(true);
+          showMessage({
+            title: 'Bubble is on',
+            message: 'Tap the floating bubble from any screen to add an expense.',
+            variant: 'success',
+          });
         } else {
           setEnabledEverywhere(false);
-          Alert.alert('Permission not granted', 'The floating bubble stays off. You can turn it on any time from your profile.');
+          showMessage({
+            title: 'Permission not granted',
+            message: 'The floating bubble stays off. You can turn it on any time from your profile.',
+            variant: 'warning',
+          });
         }
       } else if (!granted) {
         setBubbleEnabled(prev => {
@@ -148,7 +185,7 @@ export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (latest.current.user) flushQueue().catch(() => {});
     });
     return () => sub.remove();
-  }, [isSupported, setEnabledEverywhere, flushQueue]);
+  }, [isSupported, setEnabledEverywhere, flushQueue, refreshBattery, showMessage]);
 
   // ── Toggle from Settings ────────────────────────────────────────────────
   const onToggle = useCallback(async (value: boolean) => {
@@ -162,26 +199,37 @@ export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
     // Rationale before redirecting (required for Play policy on sensitive permissions).
-    Alert.alert(
-      'Allow "Display over other apps"',
-      'Bill Buddy uses this permission only to show a small floating button, so you can add an expense instantly without opening the app.\n\nOn the next screen, turn on "Allow display over other apps", then come back.',
-      [
-        { text: 'Not now', style: 'cancel', onPress: () => setEnabledEverywhere(false) },
-        {
-          text: 'Continue',
-          onPress: () => {
-            awaitingPermissionRef.current = true;
-            FloatingBubble.requestOverlayPermission();
-          },
-        },
+    const proceed = await confirm({
+      icon: '💬',
+      title: 'Allow the floating bubble',
+      message:
+        'Bill Buddy uses "Display over other apps" only to show a small floating button, so you can add an expense instantly from any screen.',
+      steps: [
+        'Tap Continue to open the settings screen.',
+        'Turn on "Allow display over other apps".',
+        'Come back to Bill Buddy. The bubble appears right away.',
       ],
-      { cancelable: false },
-    );
-  }, [isSupported, setEnabledEverywhere]);
+      confirmLabel: 'Continue',
+      cancelLabel: 'Not now',
+    });
+    if (!proceed) {
+      setEnabledEverywhere(false);
+      return;
+    }
+    awaitingPermissionRef.current = true;
+    FloatingBubble.requestOverlayPermission();
+  }, [isSupported, setEnabledEverywhere, confirm]);
 
   const value = useMemo<BubbleContextValue>(
-    () => ({ isSupported: isSupported && Platform.OS === 'android', bubbleEnabled, isLoading, onToggle }),
-    [isSupported, bubbleEnabled, isLoading, onToggle],
+    () => ({
+      isSupported: isSupported && Platform.OS === 'android',
+      bubbleEnabled,
+      isLoading,
+      onToggle,
+      batteryRestricted,
+      openBatterySettings,
+    }),
+    [isSupported, bubbleEnabled, isLoading, onToggle, batteryRestricted, openBatterySettings],
   );
 
   return <BubbleContext.Provider value={value}>{children}</BubbleContext.Provider>;

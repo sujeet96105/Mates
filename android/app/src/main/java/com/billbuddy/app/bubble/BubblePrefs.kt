@@ -16,6 +16,9 @@ object BubblePrefs {
     const val KEY_SESSION_ID = "activeSessionId"
     const val KEY_CATEGORIES = "categories"
     const val KEY_FRIENDS = "friends"
+    const val KEY_THEME_PRIMARY = "themePrimary"
+    const val KEY_THEME_ACCENT = "themeAccent"
+    const val KEY_THEME_DARK = "themeDark"
     private const val KEY_PENDING = "pendingExpenses"
     private const val MAX_PENDING = 200
 

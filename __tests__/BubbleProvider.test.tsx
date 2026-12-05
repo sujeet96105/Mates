@@ -15,6 +15,9 @@ jest.mock('../src/native/FloatingBubble', () => ({
     saveUserInfo: jest.fn(),
     clearUserInfo: jest.fn(),
     reportQueuedResult: jest.fn(),
+    isIgnoringBatteryOptimizations: jest.fn(() => Promise.resolve(true)),
+    openAppSettings: jest.fn(() => Promise.resolve()),
+    setTheme: jest.fn(),
     getPendingExpenses: jest.fn(() => Promise.resolve([])),
     removePendingExpenses: jest.fn(),
   },
@@ -27,7 +30,8 @@ jest.mock('../AppStateProvider', () => ({
   useAppState: () => ({ activeSessionId: 's1', categories: ['Food'], friends: ['A', 'B'] }),
 }));
 const mockShowMessage = jest.fn();
-jest.mock('../AppMessage', () => ({ useAppMessage: () => ({ showMessage: mockShowMessage }) }));
+const mockConfirm = jest.fn(() => Promise.resolve(true));
+jest.mock('../AppMessage', () => ({ useAppMessage: () => ({ showMessage: mockShowMessage, confirm: mockConfirm }) }));
 jest.mock('../firebase', () => ({
   db: {},
   auth: { authStateReady: () => Promise.resolve(), currentUser: { uid: 'u1' } },
@@ -105,6 +109,42 @@ describe('BubbleProvider', () => {
     expect(mockNative.setEnabled).toHaveBeenLastCalledWith(false);
     expect(ctxValue.bubbleEnabled).toBe(false);
     expect(mockNative.stopBubble).toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+});
+
+describe('BubbleProvider battery hint', () => {
+  it('flags battery optimisation when the bubble is on and opens app settings', async () => {
+    mockNative.isIgnoringBatteryOptimizations.mockResolvedValue(false);
+    const tree = await renderProvider();
+    expect(ctxValue.batteryRestricted).toBe(true);
+    ctxValue.openBatterySettings();
+    expect(mockNative.openAppSettings).toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+});
+
+describe('BubbleProvider permission prompt', () => {
+  it('shows the custom rationale dialog and opens settings on Continue', async () => {
+    mockNative.isEnabled.mockResolvedValue(false);
+    mockNative.canDrawOverlays.mockResolvedValue(false);
+    mockConfirm.mockResolvedValueOnce(true);
+    const tree = await renderProvider();
+    await act(async () => { await ctxValue.onToggle(true); });
+    expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Allow the floating bubble', steps: expect.any(Array) }));
+    expect(mockNative.requestOverlayPermission).toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+
+  it('keeps the bubble off when the user taps Not now', async () => {
+    mockNative.isEnabled.mockResolvedValue(false);
+    mockNative.canDrawOverlays.mockResolvedValue(false);
+    mockConfirm.mockResolvedValueOnce(false);
+    const tree = await renderProvider();
+    await act(async () => { await ctxValue.onToggle(true); });
+    expect(mockNative.requestOverlayPermission).not.toHaveBeenCalled();
+    expect(mockNative.setEnabled).toHaveBeenLastCalledWith(false);
+    expect(ctxValue.bubbleEnabled).toBe(false);
     act(() => tree.unmount());
   });
 });

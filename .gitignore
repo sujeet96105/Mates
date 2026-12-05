@@ -77,3 +77,8 @@ GoogleService-Info.plist
 android/gradle.properties
 android/app/key
 *.jks
+
+# Release bundles / APKs (build output, never commit)
+*.aab
+*.apk
+android/app/release/

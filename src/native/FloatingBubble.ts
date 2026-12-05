@@ -50,6 +50,25 @@ const FloatingBubble = {
     }
   },
 
+  /** False when battery optimisation may stop the bubble after the app is swiped away. */
+  async isIgnoringBatteryOptimizations(): Promise<boolean> {
+    if (!native?.isIgnoringBatteryOptimizations) return true;
+    try {
+      return await native.isIgnoringBatteryOptimizations();
+    } catch {
+      return true;
+    }
+  },
+
+  /** Opens this app's system settings (Battery → Unrestricted, Auto-start on some phones). */
+  async openAppSettings(): Promise<void> {
+    try {
+      await native?.openAppSettings();
+    } catch {
+      // ignore
+    }
+  },
+
   /** Persisted on/off state (native SharedPreferences, also read by the boot receiver). */
   async isEnabled(): Promise<boolean> {
     if (!native) return false;
@@ -70,6 +89,11 @@ const FloatingBubble = {
    */
   saveUserInfo(userId: string, displayName: string, sessionId: string, categories: string[], friends: string[]): void {
     native?.saveUserInfo(userId, displayName, sessionId, JSON.stringify(categories), JSON.stringify(friends));
+  },
+
+  /** Theme colours (#RRGGBB) so the bubble and its quick-add sheet match the app. */
+  setTheme(primary: string, accent: string, isDark: boolean): void {
+    native?.setBubbleTheme?.(primary, accent, isDark);
   },
 
   /** Remove user context (on sign-out) so the bubble cannot save to a previous account. */

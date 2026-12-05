@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -90,6 +91,37 @@ class FloatingBubbleModule(
         }
     }
 
+    // ── Background reliability ────────────────────────────────────────────
+
+    /** False when Android's battery optimisation may stop the bubble when the app is closed. */
+    @ReactMethod
+    fun isIgnoringBatteryOptimizations(promise: Promise) {
+        try {
+            val pm = reactCtx.getSystemService(Context.POWER_SERVICE) as PowerManager
+            promise.resolve(pm.isIgnoringBatteryOptimizations(reactCtx.packageName))
+        } catch (e: Exception) {
+            promise.resolve(true) // unknown: don't nag
+        }
+    }
+
+    /**
+     * Opens this app's system settings page, where the user can set Battery to "Unrestricted" /
+     * "Allow background activity" (and on many OEMs, Auto-start). Uses no special permission.
+     */
+    @ReactMethod
+    fun openAppSettings(promise: Promise) {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${reactCtx.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            reactCtx.startActivity(intent)
+            promise.resolve(true)
+        } catch (e: Exception) {
+            promise.reject("APP_SETTINGS", e.message, e)
+        }
+    }
+
     // ── Persisted state ───────────────────────────────────────────────────
 
     @ReactMethod
@@ -123,6 +155,18 @@ class FloatingBubbleModule(
             .remove(BubblePrefs.KEY_CATEGORIES)
             .remove(BubblePrefs.KEY_FRIENDS)
             .apply()
+    }
+
+    // ── Theme ─────────────────────────────────────────────────────────────
+
+    /** The app's theme colours (#RRGGBB) so the bubble and its sheet match Bill Buddy. */
+    @ReactMethod
+    fun setBubbleTheme(primary: String, accent: String, isDark: Boolean) {
+        val ctx = reactCtx.applicationContext
+        val changed = BubbleTheme.save(ctx, primary, accent, isDark)
+        if (changed && FloatingBubbleService.isRunning) {
+            FloatingBubbleService.start(ctx, FloatingBubbleService.ACTION_THEME)
+        }
     }
 
     // ── Offline queue ─────────────────────────────────────────────────────
