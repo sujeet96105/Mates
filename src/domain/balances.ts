@@ -1,8 +1,21 @@
 // Pure balance / settlement calculations. No React or Firebase imports, so they are unit-testable.
+//
+// All money maths is done in integer paise (1/100 of a rupee) so that:
+//  - every split adds up exactly to the expense amount (no lost or invented paise),
+//  - balances across the group always sum to exactly 0,
+//  - settlements clear every balance exactly.
 import type { Balance, Expense, SettlementItem, SummaryData } from './types';
 
 const expenseKey = (e: Expense): string =>
   e.firestoreId || (e.id ? `id-${e.id}` : `${e.date}-${e.time}-${e.description}-${e.amount}-${e.paidBy}`);
+
+/** Converts a rupee amount (number or numeric string) to integer paise. NaN for invalid input. */
+export const toPaise = (amount: unknown): number => {
+  const n = Number(amount);
+  return Number.isFinite(n) ? Math.round(n * 100) : NaN;
+};
+
+const fromPaise = (paise: number): number => paise / 100;
 
 /** Removes duplicate expenses (same Firestore ID, local ID, or identical content), keeping the first. */
 export function dedupeExpenses(expenses: Expense[]): Expense[] {
@@ -17,64 +30,83 @@ export function dedupeExpenses(expenses: Expense[]): Expense[] {
 }
 
 /**
- * Computes paid / owes / balance per friend.
- * Each expense is split equally among the payer plus `splitWith`; an empty `splitWith`
- * means "everyone except the payer" (matching how expenses are stored).
+ * Splits `totalPaise` into `count` integer shares that add up exactly to the total.
+ * The leftover paise (total % count) go one each to the first shares.
+ * e.g. 10000 paise / 3 -> [3334, 3333, 3333]
  */
-export function computeBalances(expenses: Expense[], friends: string[]): SummaryData {
-  const balances: { [key: string]: Balance } = {};
-  friends.forEach((mate) => {
-    balances[mate] = { paid: 0, owes: 0, balance: 0 };
-  });
+export function splitPaise(totalPaise: number, count: number): number[] {
+  if (count <= 0) return [];
+  const base = Math.floor(totalPaise / count);
+  const remainder = totalPaise - base * count;
+  return Array.from({ length: count }, (_, i) => base + (i < remainder ? 1 : 0));
+}
 
-  dedupeExpenses(expenses).forEach((expense) => {
-    // Normalize names to avoid silent mismatches from leading/trailing whitespace
-    const payer = expense.paidBy?.trim();
-    const amount = Number(expense.amount);
-    if (!payer || isNaN(amount) || amount <= 0) return;
-
-    const splitWithRaw = ((expense.splitWith?.length ?? 0) > 0
-      ? expense.splitWith
-      : friends.filter((f) => f !== payer)
-    ).map((name) => name?.trim()).filter(Boolean);
-
-    const allParticipants = Array.from(new Set([payer, ...splitWithRaw]));
-    const splitAmount = amount / allParticipants.length;
-
-    // Credit the payer for the full amount they fronted
-    if (balances[payer] !== undefined) {
-      balances[payer].paid += amount;
-    }
-
-    // Every participant (including the payer) owes their equal share
-    allParticipants.forEach((mate) => {
-      if (balances[mate] !== undefined) {
-        balances[mate].owes += splitAmount;
-      }
-    });
-  });
-
-  friends.forEach((mate) => {
-    if (balances[mate]) {
-      balances[mate].balance = balances[mate].paid - balances[mate].owes;
-    }
-  });
-  return balances;
+/** The people an expense is split between: payer first, then splitWith (trimmed, de-duplicated). */
+export function getParticipants(expense: Expense, friends: string[]): string[] {
+  const payer = expense.paidBy?.trim();
+  if (!payer) return [];
+  const splitWith = Array.isArray(expense.splitWith) ? expense.splitWith : [];
+  // Empty splitWith means "everyone except the payer" (legacy data; new expenses store it explicitly).
+  const others = (splitWith.length > 0 ? splitWith : friends.filter((f) => f.trim() !== payer))
+    .map((name) => (typeof name === 'string' ? name.trim() : ''))
+    .filter(Boolean);
+  return Array.from(new Set([payer, ...others]));
 }
 
 /**
- * Greedy settlement: largest debtor pays largest creditor until everyone is within 1 cent.
- * Returns a header item followed by payment items (amounts rounded to 2 decimals).
+ * Computes paid / owes / balance per person.
+ * Each expense is split equally among the payer plus `splitWith`.
+ *
+ * Everyone in `friends` is included. People who appear in expenses but are no longer in
+ * `friends` (e.g. a removed friend) are included too when their balance is not zero, so the
+ * group total always balances instead of money silently disappearing.
  */
-export function computeSettlements(summaryData: SummaryData, friends: string[]): SettlementItem[] {
+export function computeBalances(expenses: Expense[], friends: string[]): SummaryData {
+  const paid = new Map<string, number>();
+  const owes = new Map<string, number>();
+  const add = (map: Map<string, number>, name: string, paise: number) =>
+    map.set(name, (map.get(name) ?? 0) + paise);
+
+  dedupeExpenses(expenses).forEach((expense) => {
+    const amountPaise = toPaise(expense.amount);
+    if (!Number.isFinite(amountPaise) || amountPaise <= 0) return;
+    const participants = getParticipants(expense, friends);
+    if (participants.length === 0) return;
+
+    add(paid, participants[0], amountPaise); // participants[0] is the payer
+    splitPaise(amountPaise, participants.length).forEach((share, i) => add(owes, participants[i], share));
+  });
+
+  const result: SummaryData = {};
+  const build = (name: string): Balance => {
+    const p = paid.get(name) ?? 0;
+    const o = owes.get(name) ?? 0;
+    return { paid: fromPaise(p), owes: fromPaise(o), balance: fromPaise(p - o) };
+  };
+
+  friends.forEach((name) => {
+    result[name] = build(name);
+  });
+  new Set([...paid.keys(), ...owes.keys()]).forEach((name) => {
+    if (result[name] !== undefined) return;
+    const b = build(name);
+    if (b.balance !== 0) result[name] = b;
+  });
+  return result;
+}
+
+/**
+ * Greedy settlement: largest debtor pays largest creditor until every balance is cleared.
+ * Produces at most (people - 1) payments. Works in paise, so payments clear balances exactly.
+ * Considers everyone in `summaryData` (not just `friends`), so removed friends still settle.
+ */
+export function computeSettlements(summaryData: SummaryData, _friends?: string[]): SettlementItem[] {
   const creditors: { name: string; amount: number }[] = [];
   const debtors: { name: string; amount: number }[] = [];
-  friends.forEach((mate) => {
-    if (summaryData[mate]?.balance > 0) {
-      creditors.push({ name: mate, amount: summaryData[mate].balance });
-    } else if (summaryData[mate]?.balance < 0) {
-      debtors.push({ name: mate, amount: -summaryData[mate].balance });
-    }
+  Object.keys(summaryData).forEach((name) => {
+    const paise = toPaise(summaryData[name]?.balance);
+    if (paise > 0) creditors.push({ name, amount: paise });
+    else if (paise < 0) debtors.push({ name, amount: -paise });
   });
   creditors.sort((a, b) => b.amount - a.amount);
   debtors.sort((a, b) => b.amount - a.amount);
@@ -86,29 +118,22 @@ export function computeSettlements(summaryData: SummaryData, friends: string[]):
     settlementItems.push({ text: 'No settlements needed at this time', key: 'no-settlements' });
   }
 
-  let creditorIndex = 0;
-  let debtorIndex = 0;
-  while (creditorIndex < creditors.length && debtorIndex < debtors.length) {
-    const creditor = creditors[creditorIndex];
-    const debtor = debtors[debtorIndex];
+  let c = 0;
+  let d = 0;
+  while (c < creditors.length && d < debtors.length) {
+    const creditor = creditors[c];
+    const debtor = debtors[d];
     const amount = Math.min(creditor.amount, debtor.amount);
-    const roundedAmount = Math.round(amount * 100) / 100;
-    if (roundedAmount > 0) {
-      settlementItems.push({
-        key: `payment-${debtorIndex}-${creditorIndex}`,
-        from: debtor.name,
-        to: creditor.name,
-        amount: roundedAmount,
-      });
-    }
+    settlementItems.push({
+      key: `payment-${d}-${c}`,
+      from: debtor.name,
+      to: creditor.name,
+      amount: fromPaise(amount),
+    });
     creditor.amount -= amount;
     debtor.amount -= amount;
-    if (creditor.amount < 0.01) {
-      creditorIndex++;
-    }
-    if (debtor.amount < 0.01) {
-      debtorIndex++;
-    }
+    if (creditor.amount === 0) c++;
+    if (debtor.amount === 0) d++;
   }
   return settlementItems;
 }

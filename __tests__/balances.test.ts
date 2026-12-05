@@ -1,4 +1,4 @@
-import { computeBalances, computeSettlements, dedupeExpenses } from '../src/domain/balances';
+import { computeBalances, computeSettlements, dedupeExpenses, splitPaise } from '../src/domain/balances';
 import type { Expense } from '../src/domain/types';
 
 const exp = (over: Partial<Expense>): Expense => ({
@@ -85,5 +85,98 @@ describe('computeSettlements', () => {
       ]),
     );
     expect(p).toHaveLength(2);
+  });
+});
+
+describe('paise-exact arithmetic (regressions)', () => {
+  const friends = ['A', 'B', 'C'];
+  const sumBalances = (s: ReturnType<typeof computeBalances>) =>
+    Math.round(Object.values(s).reduce((t, b) => t + b.balance, 0) * 100);
+
+  it('splitPaise always adds up to the total', () => {
+    expect(splitPaise(10000, 3)).toEqual([3334, 3333, 3333]);
+    expect(splitPaise(1, 3)).toEqual([1, 0, 0]);
+    for (const [total, n] of [[9999, 7], [12345, 4], [100, 6]]) {
+      expect(splitPaise(total, n).reduce((a, b) => a + b, 0)).toBe(total);
+    }
+  });
+
+  it('Rs 100 split 3 ways: settlements repay exactly Rs 100 minus the payer share', () => {
+    // Old float code: payments 33.33 + 33.33 = 66.66, leaving 1 paisa unpaid.
+    const s = computeBalances([exp({ amount: 100, paidBy: 'A', splitWith: ['B', 'C'] })], friends);
+    expect(s.A.owes + s.B.owes + s.C.owes).toBeCloseTo(100, 10);
+    const total = payments(computeSettlements(s, friends)).reduce((t, p) => t + Math.round(p.amount * 100), 0);
+    expect(total).toBe(Math.round(s.A.balance * 100));
+  });
+
+  it('no floating-point noise: 0.1 + 0.2 style amounts balance to exactly 0', () => {
+    const s = computeBalances(
+      [
+        exp({ amount: 0.1, paidBy: 'A', splitWith: ['B'], firestoreId: '1' }),
+        exp({ amount: 0.2, paidBy: 'B', splitWith: ['A'], firestoreId: '2' }),
+        exp({ amount: 0.3, paidBy: 'C', splitWith: ['A', 'B'], firestoreId: '3' }),
+      ],
+      friends,
+    );
+    expect(sumBalances(s)).toBe(0);
+    // Every balance is a whole number of paise (no 0.30000000000000004)
+    Object.values(s).forEach(b => expect(Math.round(b.balance * 100) / 100).toBe(b.balance));
+  });
+
+  it('balance that should be zero is exactly 0, not -0.0000001 (no red "-0.00")', () => {
+    const s = computeBalances(
+      [
+        exp({ amount: 0.3, paidBy: 'A', splitWith: ['B', 'C'], firestoreId: '1' }),
+        exp({ amount: 0.2, paidBy: 'B', splitWith: ['A'], firestoreId: '2' }),
+        exp({ amount: 0.2, paidBy: 'C', splitWith: ['A'], firestoreId: '3' }),
+      ],
+      friends,
+    );
+    expect(s.B.balance).toBe(0);
+    expect(s.C.balance).toBe(0);
+    expect(s.A.balance).toBe(0);
+  });
+
+  it('removed friend keeps their debt; group still balances and settles fully', () => {
+    // C was removed after an expense was split with them.
+    const s = computeBalances([exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })], ['A', 'B']);
+    expect(s.C).toEqual({ paid: 0, owes: 30, balance: -30 });
+    expect(sumBalances(s)).toBe(0);
+    const p = payments(computeSettlements(s, ['A', 'B']));
+    expect(p).toEqual(expect.arrayContaining([
+      expect.objectContaining({ from: 'B', to: 'A', amount: 30 }),
+      expect.objectContaining({ from: 'C', to: 'A', amount: 30 }),
+    ]));
+  });
+
+  it('payer not in friends list is still credited', () => {
+    const s = computeBalances([exp({ amount: 50, paidBy: 'Me', splitWith: ['A'] })], friends);
+    expect(s.Me.balance).toBe(25);
+    expect(s.A.balance).toBe(-25);
+  });
+
+  it('settlements clear every balance exactly across many uneven expenses', () => {
+    const many = [
+      exp({ amount: 123.45, paidBy: 'A', splitWith: ['B', 'C'], firestoreId: '1' }),
+      exp({ amount: 67.89, paidBy: 'B', splitWith: ['A', 'C'], firestoreId: '2' }),
+      exp({ amount: 10.01, paidBy: 'C', splitWith: ['A'], firestoreId: '3' }),
+      exp({ amount: 999.99, paidBy: 'A', splitWith: ['C'], firestoreId: '4' }),
+    ];
+    const s = computeBalances(many, friends);
+    expect(sumBalances(s)).toBe(0);
+    const remaining: Record<string, number> = {};
+    friends.forEach(f => { remaining[f] = Math.round(s[f].balance * 100); });
+    payments(computeSettlements(s, friends)).forEach(p => {
+      remaining[p.from] += Math.round(p.amount * 100);
+      remaining[p.to] -= Math.round(p.amount * 100);
+    });
+    friends.forEach(f => expect(remaining[f]).toBe(0));
+  });
+
+  it('accepts legacy docs with missing splitWith or string amounts', () => {
+    const legacy = { ...exp({ paidBy: 'A' }), amount: '30' as any, splitWith: undefined as any };
+    const s = computeBalances([legacy], friends);
+    expect(s.A.balance).toBe(20);
+    expect(s.B.balance).toBe(-10);
   });
 });

@@ -6,6 +6,7 @@ import { useAppState } from './AppStateProvider';
 import FloatingBubble from './src/native/FloatingBubble';
 import { db } from './firebase';
 import { collection, doc, setDoc } from 'firebase/firestore';
+import { todayKey } from './src/domain/dates';
 
 const STORAGE_KEY = 'mates:bubble:enabled';
 const OVERLAY_SETTINGS_URL = 'package:com.billbuddy.app';
@@ -93,7 +94,7 @@ export function useBubbleSettings() {
           return;
         }
 
-        const amount = Number(data.amount) || 0;
+        const amount = Math.round((Number(data.amount) || 0) * 100) / 100;
         if (amount <= 0) {
           FloatingBubble.onExpenseSaveResult(false, 'Please enter a valid amount.');
           isProcessing = false;
@@ -119,7 +120,7 @@ export function useBubbleSettings() {
           paidBy: data.paidBy || user.displayName || 'Me',
           splitWith,
           category: data.category || 'Groceries',
-          date: data.date || new Date().toISOString().split('T')[0],
+          date: data.date || todayKey(),
           time: data.time || new Date().toLocaleTimeString(),
           userId: user.uid,
           sessionId: sid,

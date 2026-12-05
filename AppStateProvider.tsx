@@ -20,7 +20,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppMessage } from './AppMessage';
 import { DEFAULT_CATEGORIES } from './src/domain/types';
 import type { Expense, ExpenseSession, SettlementItem, SummaryData } from './src/domain/types';
-import { computeBalances, computeSettlements, dedupeExpenses } from './src/domain/balances';
+import { computeBalances, computeSettlements, dedupeExpenses, toPaise } from './src/domain/balances';
+import { isDateInRange, monthsAgoKey, toLocalDateKey, todayKey } from './src/domain/dates';
 
 // Context value type
 interface AppStateContextType {
@@ -113,7 +114,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     amount: 0,
     paidBy: '',
     splitWith: [],
-    date: new Date().toISOString().split('T')[0],
+    date: todayKey(),
     time: new Date().toLocaleTimeString(),
     category: 'Groceries',
   });
@@ -123,8 +124,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [isLoading, setIsLoading] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [dateRange, setDateRange] = useState<{ start: string; end: string }>({
-    start: new Date(new Date().setMonth(new Date().getMonth() - 1)).toISOString().split('T')[0],
-    end: new Date().toISOString().split('T')[0],
+    start: monthsAgoKey(1),
+    end: todayKey(),
   });
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [datePickerType, setDatePickerType] = useState<'start' | 'end'>('start');
@@ -322,8 +323,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ...data,
                 firestoreId: docSnapshot.id,
                 date: typeof data.date === 'object' && data.date?.toDate ? 
-                  data.date.toDate().toISOString().split('T')[0] : 
-                  data.date || new Date().toISOString().split('T')[0],
+                  toLocalDateKey(data.date.toDate()) : 
+                  data.date || todayKey(),
                 time: data.time || new Date().toLocaleTimeString(),
                 createdAt: typeof data.createdAt === 'number' 
                   ? data.createdAt 
@@ -455,18 +456,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       }
       
-      // Normalize dates for comparison by setting all to midnight
-      const expenseDate = new Date(expense.date);
-      expenseDate.setHours(0, 0, 0, 0);
-      
-      const startDate = new Date(dateRange.start);
-      startDate.setHours(0, 0, 0, 0);
-      
-      const endDate = new Date(dateRange.end);
-      endDate.setHours(23, 59, 59, 999); // End of day
-      
-      // Check if date is in range (inclusive of start and end dates)
-      const isInDateRange = expenseDate >= startDate && expenseDate <= endDate;
+      // Compare calendar days as YYYY-MM-DD strings (avoids UTC/local-midnight off-by-one errors)
+      const isInDateRange = isDateInRange(expense.date, dateRange.start, dateRange.end);
       
       return matchesCategory && isInDateRange;
     });
@@ -532,7 +523,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id: Date.now(), // Keep numeric ID for local operations
         userId: user.uid,
         sessionId: sid,
-        date: new Date().toISOString().split('T')[0],
+        date: todayKey(),
         time: new Date().toLocaleTimeString(),
         firestoreId: newExpenseRef.id, // Store Firestore document ID
         createdAt: Date.now()
@@ -542,7 +533,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       await setDoc(newExpenseRef, expenseToAdd);
       
       // Reset form
-      setNewExpense({ description: '', amount: 0, paidBy: '', splitWith: [], date: new Date().toISOString().split('T')[0], time: new Date().toLocaleTimeString(), category: 'Groceries' });
+      setNewExpense({ description: '', amount: 0, paidBy: '', splitWith: [], date: todayKey(), time: new Date().toLocaleTimeString(), category: 'Groceries' });
     } catch (error) {
       console.error('Error adding expense:', error);
       showMessage({
@@ -553,7 +544,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     } finally {
       setIsAddingExpense(false);
     }
-  }, [activeSessionId, insertSessionInternal, isAddingExpense, newExpense, sessions, showMessage, user]);
+  }, [activeSessionId, friends, insertSessionInternal, isAddingExpense, newExpense, sessions, showMessage, user]);
 
   const insertSession = useCallback(async (sessionName: string, sessionType: string): Promise<string | null> => {
     if (!user) return null;
@@ -760,50 +751,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [datePickerType]);
 
   const generateExpenseStats = useCallback(() => {
-    const stats = { total: 0, byCategory: {} as { [key: string]: number }, highest: { amount: 0, description: '' }, averagePerRoommate: 0 };
-    if (expenses.length === 0) return stats;
-
-    const uniqueMap = new Map<string, Expense>();
-    expenses.forEach((e) => {
-      const key = e.firestoreId || (e.id ? `id-${e.id}` : `${e.date}-${e.time}-${e.description}-${e.amount}-${e.paidBy}`);
-      if (!uniqueMap.has(key)) {
-        uniqueMap.set(key, e);
+    const stats = { total: 0, byCategory: {} as { [key: string]: number }, highest: { amount: 0, description: '' } };
+    let totalPaise = 0;
+    const byCategoryPaise: { [key: string]: number } = {};
+    dedupeExpenses(expenses).forEach(expense => {
+      const paise = toPaise(expense.amount);
+      if (!Number.isFinite(paise) || paise <= 0) return;
+      totalPaise += paise;
+      const category = expense.category || 'Other';
+      byCategoryPaise[category] = (byCategoryPaise[category] ?? 0) + paise;
+      if (paise / 100 > stats.highest.amount) {
+        stats.highest = { amount: paise / 100, description: expense.description };
       }
     });
-    const uniqueExpenses = Array.from(uniqueMap.values());
-
-    // Track each person's total share across all expenses for correct average
-    let totalPersonShares = 0;
-    let totalParticipantCount = 0;
-
-    uniqueExpenses.forEach(expense => {
-      const amount = Number(expense.amount);
-      if (isNaN(amount) || amount <= 0) return;
-      stats.total += amount;
-      if (!stats.byCategory[expense.category]) {
-        stats.byCategory[expense.category] = 0;
-      }
-      stats.byCategory[expense.category] += amount;
-      if (amount > stats.highest.amount) {
-        stats.highest = { amount: amount, description: expense.description };
-      }
-      // Count actual participants for this expense to compute a fair average
-      const payer = expense.paidBy?.trim();
-      const splitWithRaw = (expense.splitWith.length > 0
-        ? expense.splitWith
-        : friends.filter(f => f !== payer)
-      ).map(name => name?.trim()).filter(Boolean);
-      const participantCount = new Set([payer, ...splitWithRaw]).size;
-      totalPersonShares += amount;      // total expense amount distributed
-      totalParticipantCount += participantCount; // weighted by participants
-    });
-
-    // averagePerRoommate = weighted average cost per person per expense
-    if (friends.length > 0 && uniqueExpenses.length > 0) {
-      stats.averagePerRoommate = totalPersonShares / (totalParticipantCount > 0 ? totalParticipantCount / uniqueExpenses.length : friends.length);
-    }
+    stats.total = totalPaise / 100;
+    Object.keys(byCategoryPaise).forEach(c => { stats.byCategory[c] = byCategoryPaise[c] / 100; });
     return stats;
-  }, [expenses, friends]);
+  }, [expenses]);
 
   const contextValue = useMemo<AppStateContextType>(() => ({
     activeTab,
