@@ -2,13 +2,9 @@ package com.billbuddy.app
 
 import android.content.res.Configuration
 import android.os.Bundle
-import android.view.View
-import android.view.ViewGroup
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import com.billbuddy.app.R.id
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -17,25 +13,17 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 class MainActivity : ReactActivity() {
 
   /**
-   * Enable edge-to-edge display for Android 15+ compatibility while replacing deprecated APIs.
-   * Ensures React Native content accounts for system bar insets.
+   * Edge-to-edge (mandatory when targeting Android 15+). The React Native layer handles the
+   * system bar insets itself through react-native-safe-area-context (top: SafeAreaView in
+   * App.tsx, bottom: padding under the banner ad). Do NOT also pad the native root view: that
+   * doubled the insets and, on Android 15/16 where navigationBarColor is ignored, left a strip
+   * of the window background under the banner ad.
    */
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
     WindowCompat.setDecorFitsSystemWindows(window, false)
     applySystemBarAppearance()
-
-    val rootView: View = window.decorView.findViewById(android.R.id.content)
-    if (rootView is ViewGroup) {
-      rootView.clipToPadding = false
-    }
-    if (rootView.id == View.NO_ID) {
-      rootView.id = id.rootContainer
-    }
-
-    EdgeToEdgeHelper.applyInsets(rootView)
-    ViewCompat.requestApplyInsets(rootView)
   }
 
   override fun onConfigurationChanged(newConfig: Configuration) {

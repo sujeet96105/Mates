@@ -1,47 +1,81 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Clean, centered quick-add expense overlay dialog -->
+<!--
+  Quick-add bottom sheet shown by the floating bubble. Colours, backgrounds and chips are applied
+  in code from the user's Bill Buddy theme (BubbleTheme), so it matches the app in light and dark.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/quickAddRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@drawable/quick_add_background"
-    android:padding="20dp"
-    android:elevation="16dp">
+    android:paddingStart="20dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="20dp"
+    android:paddingBottom="16dp">
 
-    <!-- Header row -->
+    <!-- Drag handle -->
+    <View
+        android:id="@+id/sheetHandle"
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="14dp" />
+
+    <!-- Header -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
         android:gravity="center_vertical"
-        android:layout_marginBottom="16dp">
+        android:orientation="horizontal">
 
-        <TextView
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Quick Add Expense"
-            android:textColor="#F1F5F9"
-            android:textSize="17sp"
-            android:textStyle="bold" />
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:text="Quick add"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvSubtitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:includeFontPadding="false"
+                android:text="Log an expense without opening Bill Buddy"
+                android:textSize="13sp" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/btnCloseQuickAdd"
             android:layout_width="36dp"
             android:layout_height="36dp"
-            android:gravity="center"
-            android:text="✕"
-            android:textColor="#94A3B8"
-            android:textSize="18sp"
-            android:background="@android:color/transparent"
+            android:layout_marginStart="12dp"
             android:clickable="true"
-            android:focusable="true" />
+            android:contentDescription="Close"
+            android:focusable="true"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:text="✕"
+            android:textSize="15sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
     <ScrollView
+        android:id="@+id/sheetScroll"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
+        android:layout_marginTop="16dp"
+        android:layout_weight="1"
+        android:fillViewport="false"
+        android:overScrollMode="never"
         android:scrollbars="none">
 
         <LinearLayout
@@ -49,161 +83,148 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- Amount (hero) -->
+            <LinearLayout
+                android:id="@+id/amountRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="18dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="18dp"
+                android:paddingBottom="10dp">
+
+                <TextView
+                    android:id="@+id/tvCurrency"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:includeFontPadding="false"
+                    android:text="₹"
+                    android:textSize="30sp"
+                    android:textStyle="bold" />
+
+                <EditText
+                    android:id="@+id/etAmount"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:hint="0"
+                    android:imeOptions="actionNext"
+                    android:includeFontPadding="false"
+                    android:inputType="numberDecimal"
+                    android:maxLength="12"
+                    android:minHeight="52dp"
+                    android:paddingTop="4dp"
+                    android:paddingBottom="4dp"
+                    android:textSize="34sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <!-- Description -->
             <EditText
                 android:id="@+id/etDescription"
                 android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:hint="Description (e.g. Groceries)"
-                android:textColorHint="#64748B"
-                android:textColor="#F1F5F9"
-                android:textSize="15sp"
-                android:background="@null"
-                android:paddingStart="4dp"
-                android:paddingEnd="4dp"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:hint="What was it for?"
+                android:imeOptions="actionDone"
                 android:inputType="textCapSentences"
-                android:imeOptions="actionNext"
-                style="@android:style/Widget.EditText" />
+                android:maxLength="80"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:singleLine="true"
+                android:textSize="15sp" />
 
-            <!-- Divider -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="#334155"
-                android:layout_marginTop="2dp"
-                android:layout_marginBottom="12dp" />
-
-            <!-- Amount -->
-            <EditText
-                android:id="@+id/etAmount"
-                android:layout_width="match_parent"
-                android:layout_height="46dp"
-                android:hint="Amount (₹)"
-                android:textColorHint="#64748B"
-                android:textColor="#F1F5F9"
-                android:textSize="15sp"
-                android:background="@null"
-                android:paddingStart="4dp"
-                android:paddingEnd="4dp"
-                android:inputType="numberDecimal"
-                android:imeOptions="actionDone" />
-
-            <!-- Divider -->
-            <View
-                android:layout_width="match_parent"
-                android:layout_height="1dp"
-                android:background="#334155"
-                android:layout_marginTop="2dp"
-                android:layout_marginBottom="14dp" />
-
-            <!-- Paid By section -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Paid By:"
-                android:textColor="#94A3B8"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:layout_marginBottom="8dp" />
+                android:id="@+id/lblPaidBy"
+                style="@style/BubbleSectionLabel"
+                android:text="PAID BY" />
 
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="none"
-                android:layout_marginBottom="14dp">
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:id="@+id/paidByChipsContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
             </HorizontalScrollView>
 
-            <!-- Split With section -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Split With:"
-                android:textColor="#94A3B8"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:layout_marginBottom="8dp" />
+                android:id="@+id/lblSplitWith"
+                style="@style/BubbleSectionLabel"
+                android:text="SPLIT WITH" />
 
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="none"
-                android:layout_marginBottom="14dp">
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:id="@+id/splitWithChipsContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
             </HorizontalScrollView>
 
-            <!-- Category section -->
             <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Category:"
-                android:textColor="#94A3B8"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:layout_marginBottom="8dp" />
+                android:id="@+id/lblCategory"
+                style="@style/BubbleSectionLabel"
+                android:text="CATEGORY" />
 
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:scrollbars="none"
-                android:layout_marginBottom="18dp">
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
                 <LinearLayout
                     android:id="@+id/categoryChipsContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical" />
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal" />
             </HorizontalScrollView>
-
-            <!-- Add button -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="end">
-
-                <TextView
-                    android:id="@+id/btnSaveExpense"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:gravity="center"
-                    android:text="Add Expense"
-                    android:textColor="#FFFFFF"
-                    android:textSize="14sp"
-                    android:textStyle="bold"
-                    android:paddingStart="24dp"
-                    android:paddingEnd="24dp"
-                    android:background="@drawable/btn_primary_background"
-                    android:clickable="true"
-                    android:focusable="true" />
-            </LinearLayout>
 
             <!-- Status message -->
             <TextView
                 android:id="@+id/tvStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text=""
-                android:textColor="#10B981"
-                android:textSize="13sp"
+                android:layout_marginTop="14dp"
                 android:gravity="center"
-                android:layout_marginTop="10dp"
+                android:paddingStart="12dp"
+                android:paddingTop="10dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="10dp"
+                android:textSize="13sp"
                 android:visibility="gone" />
-
         </LinearLayout>
     </ScrollView>
+
+    <!-- Primary action -->
+    <TextView
+        android:id="@+id/btnSaveExpense"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="16dp"
+        android:clickable="true"
+        android:elevation="2dp"
+        android:focusable="true"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:text="Add expense"
+        android:textColor="#FFFFFF"
+        android:textSize="16sp"
+        android:textStyle="bold" />
 
 </LinearLayout>

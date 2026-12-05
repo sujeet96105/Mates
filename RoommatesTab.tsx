@@ -80,13 +80,28 @@ const RoommatesTab = () => {
       alignItems: 'center'
     },
     friendName: { fontSize: 16, color: colors.text, fontWeight: '600', flex: 1 },
-    deleteButton: { 
-      paddingVertical: 8, 
-      paddingHorizontal: 12, 
-      backgroundColor: colors.errorLight, 
-      borderRadius: 8 
+    // Same soft red tint + outline as the expense history Delete button.
+    deleteButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 7,
+      paddingHorizontal: 14,
+      marginLeft: 12,
+      backgroundColor: `${colors.error}${isDarkMode ? '26' : '14'}`,
+      borderWidth: 1,
+      borderColor: `${colors.error}${isDarkMode ? '73' : '59'}`,
+      borderRadius: 999,
     },
-    deleteButtonText: { color: colors.error, fontSize: 14, fontWeight: '600' },
+    deleteButtonText: {
+      color: colors.error,
+      fontSize: 13,
+      lineHeight: 16,
+      fontWeight: '700',
+      letterSpacing: 0.2,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
     emptyMessage: { textAlign: 'center', padding: 24, color: colors.textSecondary, fontSize: 16, fontWeight: '500' },
   });
 
@@ -120,13 +135,16 @@ const RoommatesTab = () => {
             <Icons.User />
             <Text style={[styles.friendName, { marginLeft: 12 }]}>{item}</Text>
           </View>
-          <ModernButton
-            title="Remove"
+          <TouchableOpacity
+            style={styles.deleteButton}
             onPress={() => handleRemoveFriend(item)}
-            variant="error"
-            size="small"
-            leftIcon={<Icons.Remove />}
-          />
+            activeOpacity={0.6}
+            hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+            accessibilityRole="button"
+            accessibilityLabel={`Remove ${item}`}
+          >
+            <Text style={styles.deleteButtonText}>Remove</Text>
+          </TouchableOpacity>
         </View>
       )}
       ListEmptyComponent={

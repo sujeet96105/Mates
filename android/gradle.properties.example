@@ -41,5 +41,5 @@ hermesEnabled=true
 # 🔐 Release signing configuration
 MYAPP_UPLOAD_STORE_FILE=key
 MYAPP_UPLOAD_KEY_ALIAS=key0
-MYAPP_UPLOAD_STORE_PASSWORD=sujeet12&
-MYAPP_UPLOAD_KEY_PASSWORD=sujeet12&
+MYAPP_UPLOAD_STORE_PASSWORD=your_store_password
+MYAPP_UPLOAD_KEY_PASSWORD=your_key_password

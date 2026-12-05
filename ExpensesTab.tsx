@@ -66,12 +66,16 @@ const ExpenseListItem = memo(({ item, styles, onRemoveExpense }: ExpenseListItem
         <Text style={styles.expenseAmount}>Rs {amount.toFixed(2)}</Text>
       </View>
       <Text style={styles.expenseDetails}>Paid by: {item.paidBy}</Text>
-      <Text style={styles.expenseDetails}>Split with: {Array.isArray(item.splitWith) ? item.splitWith.join(', ') : ''}</Text>
+      <Text style={styles.expenseDetails}>Split with: {Array.isArray(item.splitWith) && item.splitWith.length > 0 ? item.splitWith.join(', ') : 'Everyone'}</Text>
       <Text style={styles.expenseDate}>{item.date} {item.time}</Text>
       <Text style={styles.expenseDetails}>Category: {item.category}</Text>
       <TouchableOpacity
         style={styles.deleteButton}
         onPress={() => item.id && onRemoveExpense(item.id)}
+        activeOpacity={0.6}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        accessibilityRole="button"
+        accessibilityLabel={`Delete expense ${item.description}`}
       >
         <Text style={styles.deleteButtonText}>Delete</Text>
       </TouchableOpacity>
@@ -311,20 +315,36 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
       fontSize: 16,
       color: colors.text,
     },
-    sessionHeader: { flexDirection: 'column', justifyContent: 'flex-start', alignItems: 'flex-start', marginBottom: 12, flexWrap: 'wrap' as const },
-    sessionBadge: { paddingVertical: 8, paddingHorizontal: 12, backgroundColor: colors.surface, borderRadius: 12, borderWidth: 1, borderColor: colors.borderLight, maxWidth: '100%', flexShrink: 1 },
-    sessionActions: { flexDirection: 'row', flexShrink: 0, flexWrap: 'wrap' as const, gap: 8, marginTop: 8, alignItems: 'center' },
-    sessionBtn: { 
-      backgroundColor: colors.surface,
-      borderWidth: 1, 
-      borderColor: colors.border, 
-      paddingVertical: 8,
-      marginTop: 10, 
+    // Responsive: badge shrinks/ellipsizes and the buttons wrap below it on narrow or large-font screens.
+    sessionHeader: { width: '100%' },
+    sessionTitle: { paddingRight: 36 },
+    sessionRow: { flexDirection: 'row', flexWrap: 'wrap' as const, alignItems: 'center', gap: 8 },
+    sessionBadge: {
+      flexGrow: 1,
+      flexShrink: 1,
+      flexBasis: 140,
+      minWidth: 0,
+      justifyContent: 'center',
+      paddingVertical: 9,
       paddingHorizontal: 12,
-      marginRight: 8,
-      borderRadius: 10 
+      backgroundColor: colors.surface,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.borderLight,
     },
-    sessionBtnText: { color: colors.text, fontWeight: '600' },
+    sessionBadgeText: { color: colors.text, fontWeight: '600', fontSize: 15, includeFontPadding: false },
+    sessionActions: { flexDirection: 'row', flexShrink: 0, gap: 8, alignItems: 'center' },
+    sessionBtn: {
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 9,
+      paddingHorizontal: 14,
+      borderRadius: 10,
+    },
+    sessionBtnText: { color: colors.text, fontWeight: '600', fontSize: 14, includeFontPadding: false },
     topRightIcon: { position: 'absolute', top: 12, right: 12 },
     modalBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 16 },
     modalCard: { width: '92%', backgroundColor: colors.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: colors.borderLight },
@@ -353,15 +373,38 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
     expenseAmount: { fontSize: 18, fontWeight: '700', color: colors.success },
     expenseDetails: { fontSize: 14, color: colors.textSecondary, marginBottom: 4, fontWeight: '500' },
     expenseDate: { fontSize: 12, color: colors.textTertiary, marginBottom: 8 },
-    deleteButton: { alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 12, marginTop: 8, backgroundColor: colors.errorLight, borderRadius: 8 },
-    deleteButtonText: { color: colors.error, fontSize: 14, fontWeight: '600' },
+    // Soft red tint + outline: readable in light and dark mode (solid light-red fill had poor contrast).
+    deleteButton: {
+      alignSelf: 'flex-end',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      justifyContent: 'center',
+      paddingVertical: 7,
+      paddingHorizontal: 14,
+      marginTop: 8,
+      backgroundColor: `${colors.error}${isDarkMode ? '26' : '14'}`,
+      borderWidth: 1,
+      borderColor: `${colors.error}${isDarkMode ? '73' : '59'}`,
+      borderRadius: 999,
+    },
+    deleteButtonText: {
+      color: colors.error,
+      fontSize: 13,
+      lineHeight: 16,
+      fontWeight: '700',
+      letterSpacing: 0.2,
+      // Android adds extra top font padding, which pushes the label down inside the pill.
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
     emptyMessage: { textAlign: 'center', padding: 24, color: colors.textSecondary, fontSize: 16, fontWeight: '500' },
     actionsRow: { marginTop: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
     exportButton: { flex: 1, backgroundColor: colors.primary, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', flexDirection: 'row', marginBottom: 24 },
     exportButtonText: { color: 'white', fontWeight: '600', fontSize: 14 },
     clearButton: { flex: 1, backgroundColor: colors.error, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', flexDirection: 'row', marginBottom: 24 },
     clearButtonText: { color: 'white', fontWeight: '600', fontSize: 14 },
-  }), [colors]);
+  }), [colors, isDarkMode]);
 
   const [isExporting, setIsExporting] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
@@ -564,21 +607,22 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
             </View>
           
             <View style={styles.sessionHeader}>
-              <View>
-                <Text style={styles.filterTitle}>Active Session</Text>
+              {/* Leave room for the filter icon pinned to the card's top-right corner. */}
+              <Text style={[styles.filterTitle, styles.sessionTitle]}>Active Session</Text>
+              <View style={styles.sessionRow}>
                 <View style={styles.sessionBadge}>
-                  <Text style={{ color: colors.text, fontWeight: '600' }}>
+                  <Text style={styles.sessionBadgeText} numberOfLines={1} ellipsizeMode="tail">
                     {activeSessionName}
                   </Text>
                 </View>
-              </View>
-              <View style={styles.sessionActions}>
-                <TouchableOpacity style={styles.sessionBtn} onPress={() => setShowSessionModal(true)}>
-                  <Text style={styles.sessionBtnText}>Change</Text>
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.sessionBtn} onPress={() => { setNewSessionName(''); setNewSessionType('Personal'); setShowSessionModal(true); }}>
-                  <Text style={styles.sessionBtnText}>New</Text>
-                </TouchableOpacity>
+                <View style={styles.sessionActions}>
+                  <TouchableOpacity style={styles.sessionBtn} onPress={() => setShowSessionModal(true)}>
+                    <Text style={styles.sessionBtnText} numberOfLines={1}>Change</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.sessionBtn} onPress={() => { setNewSessionName(''); setNewSessionType('Personal'); setShowSessionModal(true); }}>
+                    <Text style={styles.sessionBtnText} numberOfLines={1}>New</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
           </View>

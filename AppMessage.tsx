@@ -34,6 +34,10 @@ type ConfirmOptions = {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  /** Optional emoji shown in a tinted circle above the title. */
+  icon?: string;
+  /** Optional numbered steps shown under the message (e.g. how to grant a permission). */
+  steps?: string[];
 };
 
 type ActiveMessage = Required<Pick<ShowMessageOptions, 'title' | 'variant'>> &
@@ -188,6 +192,11 @@ export const AppMessageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               },
             ]}
           >
+            {!!confirmOptions?.icon && (
+              <View style={[styles.confirmIcon, { backgroundColor: `${confirmColor}22` }]}>
+                <Text style={styles.confirmIconText}>{confirmOptions.icon}</Text>
+              </View>
+            )}
             <Text style={[styles.confirmTitle, { color: colors.text }]}>
               {confirmOptions?.title}
             </Text>
@@ -195,6 +204,18 @@ export const AppMessageProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               <Text style={[styles.confirmMessage, { color: colors.textSecondary }]}>
                 {confirmOptions.message}
               </Text>
+            )}
+            {!!confirmOptions?.steps?.length && (
+              <View style={[styles.stepsBox, { backgroundColor: colors.backgroundSecondary, borderColor: colors.borderLight }]}>
+                {confirmOptions.steps.map((step, i) => (
+                  <View key={i} style={styles.stepRow}>
+                    <View style={[styles.stepNumber, { backgroundColor: confirmColor }]}>
+                      <Text style={[styles.stepNumberText, { color: colors.textOnPrimary }]}>{i + 1}</Text>
+                    </View>
+                    <Text style={[styles.stepText, { color: colors.text }]}>{step}</Text>
+                  </View>
+                ))}
+              </View>
             )}
             <View style={styles.confirmActions}>
               <TouchableOpacity
@@ -301,6 +322,48 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.18,
     shadowRadius: 20,
     width: '100%',
+  },
+  confirmIcon: {
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: 24,
+    height: 48,
+    justifyContent: 'center',
+    marginBottom: 14,
+    width: 48,
+  },
+  confirmIconText: {
+    fontSize: 24,
+  },
+  stepsBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    gap: 10,
+    marginTop: 14,
+    padding: 12,
+  },
+  stepRow: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 10,
+  },
+  stepNumber: {
+    alignItems: 'center',
+    borderRadius: 11,
+    height: 22,
+    justifyContent: 'center',
+    marginTop: 1,
+    width: 22,
+  },
+  stepNumberText: {
+    fontSize: 12,
+    fontWeight: '800',
+    includeFontPadding: false,
+  },
+  stepText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
   },
   confirmTitle: {
     fontSize: 18,

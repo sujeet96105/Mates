@@ -3,6 +3,7 @@ import { Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'rea
 import { ScrollView as GHScrollView } from 'react-native-gesture-handler';
 import Svg, { Path } from 'react-native-svg';
 import { useTheme } from './useTheme';
+import { daysAgoKey, monthsAgoKey, todayKey } from './src/domain/dates';
 
 type Props = {
   categories: string[];
@@ -133,9 +134,7 @@ const FilterExpander: React.FC<Props> = ({
                 <TouchableOpacity
                   style={[styles.chip, { marginRight: 8 }]}
                   onPress={() => {
-                    const today = new Date(); today.setHours(0,0,0,0);
-                    const weekAgo = new Date(today); weekAgo.setDate(today.getDate() - 7);
-                    setDateRange({ start: weekAgo.toISOString().split('T')[0], end: today.toISOString().split('T')[0] });
+                    setDateRange({ start: daysAgoKey(6), end: todayKey() });
                     onChildScrollEnd();
                   }}
                 >
@@ -144,9 +143,7 @@ const FilterExpander: React.FC<Props> = ({
                 <TouchableOpacity
                   style={[styles.chip, { marginRight: 8 }]}
                   onPress={() => {
-                    const today = new Date(); today.setHours(0,0,0,0);
-                    const monthAgo = new Date(today); monthAgo.setDate(today.getDate() - 30);
-                    setDateRange({ start: monthAgo.toISOString().split('T')[0], end: today.toISOString().split('T')[0] });
+                    setDateRange({ start: daysAgoKey(29), end: todayKey() });
                     onChildScrollEnd();
                   }}
                 >
@@ -155,9 +152,7 @@ const FilterExpander: React.FC<Props> = ({
                 <TouchableOpacity
                   style={[styles.chip, { marginRight: 8 }]}
                   onPress={() => {
-                    const today = new Date(); today.setHours(0,0,0,0);
-                    const yearAgo = new Date(today); yearAgo.setFullYear(today.getFullYear() - 1);
-                    setDateRange({ start: yearAgo.toISOString().split('T')[0], end: today.toISOString().split('T')[0] });
+                    setDateRange({ start: monthsAgoKey(12), end: todayKey() });
                     onChildScrollEnd();
                   }}
                 >
@@ -166,8 +161,7 @@ const FilterExpander: React.FC<Props> = ({
                 <TouchableOpacity
                   style={[styles.chip, { marginRight: 8 }]}
                   onPress={() => {
-                    const today = new Date(); today.setHours(0,0,0,0);
-                    setDateRange({ start: '2000-01-01', end: today.toISOString().split('T')[0] });
+                    setDateRange({ start: '2000-01-01', end: todayKey() });
                     onChildScrollEnd();
                   }}
                 >

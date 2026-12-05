@@ -6,21 +6,24 @@ import 'react-native-gesture-handler';
 import { AppRegistry, Text, TextInput, Platform } from 'react-native';
 import App from './App';
 import { name as appName } from './app.json';
+import bubbleSyncTask, { BUBBLE_SYNC_TASK } from './src/bubble/syncBubbleQueue';
 
-// Register only the main app component
 AppRegistry.registerComponent(appName, () => App);
+
+// Saves expenses queued by the floating quick-add bubble, even when the app is in the
+// background or closed (started by QuickAddTaskService on Android).
+AppRegistry.registerHeadlessTask(BUBBLE_SYNC_TASK, () => bubbleSyncTask);
 
 // Global text settings to reduce overflow across devices
 if (Text.defaultProps == null) Text.defaultProps = {};
 if (TextInput.defaultProps == null) TextInput.defaultProps = {};
 
-// Disable dynamic type scaling to keep layouts stable
-Text.defaultProps.allowFontScaling = false;
-TextInput.defaultProps.allowFontScaling = false;
-
-// Cap system-driven font magnification
-Text.defaultProps.maxFontSizeMultiplier = 1;
-TextInput.defaultProps.maxFontSizeMultiplier = 1;
+// Respect the user's system font size (accessibility), but cap magnification
+// so dense layouts (tables, tab bar, amounts) stay usable.
+Text.defaultProps.allowFontScaling = true;
+TextInput.defaultProps.allowFontScaling = true;
+Text.defaultProps.maxFontSizeMultiplier = 1.3;
+TextInput.defaultProps.maxFontSizeMultiplier = 1.3;
 
 // Use system fonts that are available on all devices
 Text.defaultProps.style = [

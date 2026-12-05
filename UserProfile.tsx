@@ -15,7 +15,8 @@ import { useTheme } from './useTheme';
 import NativeAdCard from './components/ads/NativeAdCard';
 import { ANDROID_NATIVE_AD_UNIT_ID_PROFILE, IOS_NATIVE_AD_UNIT_ID_PROFILE } from './adConfig';
 import { useAppMessage } from './AppMessage';
-// import { useBubbleSettings } from './useBubbleSettings';
+import { useBubbleSettings } from './BubbleProvider';
+import AppearanceSettings from './AppearanceSettings';
 
 const UserProfile: React.FC = () => {
   const { user, updateProfile, error, deleteAccount, isLoading } = useAuth() as any;
@@ -24,12 +25,15 @@ const UserProfile: React.FC = () => {
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Floating bubble toggle (temporarily disabled for release)
-  // const {
-  //   bubbleEnabled,
-  //   onToggle: onBubbleToggle,
-  //   isLoading: bubbleLoading,
-  // } = useBubbleSettings();
+  // Floating quick-add bubble (Android only)
+  const {
+    isSupported: bubbleSupported,
+    bubbleEnabled,
+    onToggle: onBubbleToggle,
+    isLoading: bubbleLoading,
+    batteryRestricted,
+    openBatterySettings,
+  } = useBubbleSettings();
 
   const handleUpdateProfile = async () => {
     if (!displayName.trim()) {
@@ -98,8 +102,12 @@ const UserProfile: React.FC = () => {
         )}
       </TouchableOpacity>
 
-      {/* Features Section (temporarily disabled for release) */}
-      {/*
+      {/* Appearance Section */}
+      <Text style={[stylesBase.sectionHeader, { color: colors.textTertiary }]}>Appearance</Text>
+      <AppearanceSettings />
+
+      {/* Features Section */}
+      {bubbleSupported && (<>
       <Text style={[stylesBase.sectionHeader, { color: colors.textTertiary }]}>Features</Text>
 
       <View style={[stylesBase.settingCard, { backgroundColor: colors.card, borderColor: colors.borderLight }]}>
@@ -107,10 +115,8 @@ const UserProfile: React.FC = () => {
           <View style={stylesBase.settingTextBlock}>
             <Text style={[stylesBase.settingTitle, { color: colors.text }]}>💬  Floating Quick-Add Bubble</Text>
             <Text style={[stylesBase.settingDescription, { color: colors.textSecondary }]}>
-              Add expenses instantly without opening the app.
-              {Platform.OS === 'android'
-                ? '\nRequires "Display over other apps" permission.'
-                : ''}
+              Add expenses instantly without opening the app.{'\n'}
+              Needs the "Display over other apps" permission. Drag the bubble to the bottom to hide it for now.
             </Text>
           </View>
           {bubbleLoading ? (
@@ -125,8 +131,24 @@ const UserProfile: React.FC = () => {
             />
           )}
         </View>
+        {bubbleEnabled && batteryRestricted && (
+          <View style={[stylesBase.tipBox, { backgroundColor: `${colors.warning}1F`, borderColor: `${colors.warning}66` }]}>
+            <Text style={[stylesBase.tipText, { color: colors.text }]}>
+              ⚡ Some phones close the bubble when you swipe Bill Buddy away from recent apps.
+              To keep it running, open App settings → Battery and choose "Unrestricted" (or allow
+              background activity / auto-start).
+            </Text>
+            <TouchableOpacity
+              style={[stylesBase.tipButton, { borderColor: colors.primary }]}
+              onPress={openBatterySettings}
+              accessibilityRole="button"
+            >
+              <Text style={[stylesBase.tipButtonText, { color: colors.primary }]}>Open App settings</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
-      */}
+      </>)}
 
       {/* Native Ad Card (production unit) */}
       {(() => {
@@ -200,6 +222,10 @@ const stylesBase = StyleSheet.create({
     textAlign: 'center',
     marginTop: 20,
   },
+  tipBox: { marginTop: 12, borderWidth: 1, borderRadius: 10, padding: 12 },
+  tipText: { fontSize: 13, lineHeight: 19 },
+  tipButton: { alignSelf: 'flex-start', marginTop: 10, borderWidth: 1, borderRadius: 999, paddingVertical: 7, paddingHorizontal: 14 },
+  tipButtonText: { fontSize: 13, fontWeight: '700', includeFontPadding: false },
   sectionHeader: {
     fontSize: 13,
     fontWeight: '700',

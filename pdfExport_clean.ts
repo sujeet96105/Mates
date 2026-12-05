@@ -6,6 +6,7 @@ import { Platform, Alert } from 'react-native';
 import RNFS from 'react-native-fs';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { savePdfToDownloads } from './src/native/PdfSaver';
+import { todayKey } from './src/domain/dates';
 
 export type ExpenseRecord = {
   description: string;
@@ -53,11 +54,11 @@ export async function exportExpensesToPdf(
 
   // On Android, always use MediaStore (PdfSaver) flow to be Play-Console compliant
   if (String(Platform.OS) === 'android') {
-    return await fallbackExportWithPdfLib(expenses, 'ExpenseHistory_' + new Date().toISOString().slice(0, 10), settlements);
+    return await fallbackExportWithPdfLib(expenses, 'ExpenseHistory_' + todayKey(), settlements);
   }
 
   const total = expenses.reduce((sum, e) => sum + Number(e.amount || 0), 0);
-  const dateStr = new Date().toISOString().slice(0, 10);
+  const dateStr = todayKey();
   const safeFileName = `ExpenseHistory_${dateStr}`;
 
   const rows = expenses
@@ -208,7 +209,7 @@ async function fallbackExportWithPdfLib(
     const margin = 24;
     const lineHeight = 14;
 
-    page.drawText(`Expense History (${new Date().toISOString().slice(0, 10)})`, {
+    page.drawText(`Expense History (${todayKey()})`, {
       x: margin,
       y,
       size: fontSizeTitle,

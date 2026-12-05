@@ -72,3 +72,13 @@ ios/fastlane/test_output
 # Firebase
 google-services.json
 GoogleService-Info.plist
+
+# Release signing (never commit)
+android/gradle.properties
+android/app/key
+*.jks
+
+# Release bundles / APKs (build output, never commit)
+*.aab
+*.apk
+android/app/release/

@@ -1,6 +1,7 @@
 package com.billbuddy.app.bubble
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,47 +9,124 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
+import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.InputMethodManager
+import android.view.WindowInsets
+import android.widget.ScrollView
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.billbuddy.app.MainActivity
 import com.billbuddy.app.R
+import org.json.JSONArray
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * FloatingBubbleService
  *
- * Foreground service that renders a draggable chat-head style bubble using
- * WindowManager with the Bill Buddy logo. Tapping opens a quick-add expense form
- * with full "Paid By", "Split With", and "Category" support, writing directly
- * to the Firestore "expenses" collection.
+ * Lightweight foreground service that shows a draggable chat-head style bubble
+ * (TYPE_APPLICATION_OVERLAY, 56dp window, so touches outside it reach the app underneath).
+ *
+ *  - Drag to move; on release it snaps to the nearest screen edge.
+ *  - Fades to 40% after 3s idle; full opacity on touch.
+ *  - Drag onto the bottom zone to hide it temporarily (feature stays ON). It comes back from
+ *    the notification's "Show" action or the next time Bill Buddy is opened.
+ *  - Tap to open a compact quick-add form. Each expense is queued durably, then saved by the
+ *    "BubbleSyncQueue" Headless JS task through the app's own repository (same code path as the
+ *    in-app form). This works while the app is in the background or closed.
+ *
+ * No polling: the service is idle (event-driven) unless the user interacts with it.
  */
 class FloatingBubbleService : Service() {
+
+    companion object {
+        private const val TAG = "FloatingBubble"
+        const val NOTIF_CHANNEL_ID = "bubble_service_channel"
+        const val NOTIF_ID = 8901
+
+        const val ACTION_START = "com.billbuddy.app.bubble.START"
+        const val ACTION_SHOW = "com.billbuddy.app.bubble.SHOW"
+        const val ACTION_HIDE = "com.billbuddy.app.bubble.HIDE"
+        const val ACTION_TURN_OFF = "com.billbuddy.app.bubble.TURN_OFF"
+        /** The app theme changed: restyle the bubble. */
+        const val ACTION_THEME = "com.billbuddy.app.bubble.THEME"
+
+        private const val FADE_DELAY_MS = 3_000L
+        private const val SAVE_RESULT_TIMEOUT_MS = 20_000L
+        private const val RESTART_DELAY_MS = 1_000L
+        private const val DISMISS_SIZE_DP = 60
+        private const val DISMISS_BOTTOM_DP = 56
+        private const val FORM_ANIM_MS = 220L
+        private const val FORM_CLOSE_MS = 180L
+
+        private val CATEGORY_EMOJI = mapOf(
+            "groceries" to "🛒", "utilities" to "💡", "rent" to "🏠", "internet" to "🌐",
+            "household" to "🧺", "food" to "🍔", "dining" to "🍽️", "travel" to "✈️",
+            "transport" to "🚕", "entertainment" to "🎬", "shopping" to "🛍️", "health" to "💊",
+            "bills" to "🧾", "fuel" to "⛽", "other" to "📦",
+        )
+        private const val RESTART_REQUEST_CODE = 9001
+        private val AMOUNT_PATTERN = Regex("^\\d{1,9}(\\.\\d{1,2})?$")
+
+        /** True while the service is alive (used to only restyle a bubble that is running). */
+        @Volatile
+        var isRunning = false
+            private set
+
+        /** Starts the service safely (background-start restrictions can throw on Android 12+). */
+        fun start(ctx: Context, action: String) {
+            val intent = Intent(ctx, FloatingBubbleService::class.java).setAction(action)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(intent)
+                else ctx.startService(intent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not start bubble service", e)
+            }
+        }
+    }
 
     // ── WindowManager & views ─────────────────────────────────────────────
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var quickAddView: View? = null
     private var backdropView: View? = null
+    private var dismissView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
 
-    // ── Screen dimensions ─────────────────────────────────────────────────
     private var screenWidth = 0
     private var screenHeight = 0
+    private var bubbleSize = 0
+
+    /** Hidden by dragging to the remove zone; the service keeps running. */
+    private var hiddenTemporarily = false
+    private var inForeground = false
 
     // ── Drag state ────────────────────────────────────────────────────────
     private var initialX = 0
@@ -57,34 +135,17 @@ class FloatingBubbleService : Service() {
     private var initialTouchY = 0f
     private var isDragging = false
 
-    // ── Dismiss zone ──────────────────────────────────────────────────────
-    private var dismissView: View? = null
-
-    // ── Auto-fade handler ─────────────────────────────────────────────────
     private val handler = Handler(Looper.getMainLooper())
     private val fadeRunnable = Runnable {
         bubbleView?.animate()?.alpha(0.4f)?.setDuration(400)?.start()
     }
-    private val FADE_DELAY_MS = 3_000L
 
-    // ── Form State ────────────────────────────────────────────────────────
+    // ── Form state ────────────────────────────────────────────────────────
     private var selectedCategory = "Groceries"
     private var selectedPaidBy = ""
-    private val selectedSplitWith = mutableSetOf<String>()
+    private val selectedSplitWith = linkedSetOf<String>()
+    private var isSaving = false
 
-    // ── SharedPreferences keys ───────────────────────────────────────────
-    companion object {
-        const val PREFS_NAME           = "MatesBubblePrefs"
-        const val KEY_USER_ID          = "userId"
-        const val KEY_USER_DISPLAY     = "userDisplayName"
-        const val KEY_SESSION_ID       = "activeSessionId"
-        const val KEY_CATEGORIES       = "categories"
-        const val KEY_FRIENDS          = "friends"
-        const val NOTIF_CHANNEL_ID     = "bubble_service_channel"
-        const val NOTIF_ID             = 8901
-    }
-
-    // ── WindowManager overlay type ────────────────────────────────────────
     @Suppress("DEPRECATION")
     private val overlayType: Int
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -96,63 +157,139 @@ class FloatingBubbleService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-
+        isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-
-        val displayMetrics = resources.displayMetrics
-        screenWidth  = displayMetrics.widthPixels
-        screenHeight = displayMetrics.heightPixels
-
+        bubbleSize = dpToPx(60)
+        updateScreenSize()
         createNotificationChannel()
-        startForeground(NOTIF_ID, buildNotification())
-        addBubble()
+        // Must be called promptly after startForegroundService().
+        inForeground = startInForeground()
+        if (!inForeground) stopSelf()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
-        START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Respect the user's choice and the permission on every (re)start, including
+        // START_STICKY restarts by the system.
+        if (!inForeground || !BubblePrefs.isEnabled(this) || !BubblePrefs.canDrawOverlays(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        when (intent?.action) {
+            ACTION_HIDE -> hideBubbleTemporarily()
+            ACTION_THEME -> applyBubbleTheme()
+            ACTION_TURN_OFF -> {
+                BubblePrefs.setEnabled(this, false)
+                FloatingBubbleModule.instance?.notifyBubbleDisabled()
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            // ACTION_START (app opened / toggle on / boot), ACTION_SHOW (notification) or a
+            // sticky restart (null intent): make sure the bubble is visible.
+            else -> showBubble()
+        }
+        return START_STICKY
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        updateScreenSize()
+        bubbleParams?.let { if (bubbleView?.isAttachedToWindow == true) snapToEdge(it) }
+    }
+
+    /**
+     * The user swiped Bill Buddy away from Recents. Stock Android keeps this foreground service
+     * alive, but many OEM builds (vivo, Xiaomi, Oppo, Realme, ...) kill the whole process right
+     * after this call and restart sticky services late or never. Schedule our own restart so the
+     * bubble comes back within a second. Starting a foreground service from the background is
+     * allowed here because the app holds the SYSTEM_ALERT_WINDOW permission.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (BubblePrefs.isEnabled(this) && BubblePrefs.canDrawOverlays(this) && !hiddenTemporarily) {
+            scheduleRestart()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun scheduleRestart() {
+        try {
+            val intent = Intent(applicationContext, FloatingBubbleService::class.java).setAction(ACTION_START)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pending = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                PendingIntent.getForegroundService(applicationContext, RESTART_REQUEST_CODE, intent, flags)
+            else
+                PendingIntent.getService(applicationContext, RESTART_REQUEST_CODE, intent, flags)
+            val alarms = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            // Inexact alarm: needs no SCHEDULE_EXACT_ALARM permission; fires within a few seconds.
+            alarms.setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + RESTART_DELAY_MS,
+                pending
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not schedule bubble restart", e)
+        }
+    }
 
     override fun onDestroy() {
-        super.onDestroy()
+        isRunning = false
         handler.removeCallbacksAndMessages(null)
-        safeRemoveView(bubbleView)
-        safeRemoveView(quickAddView)
-        safeRemoveView(backdropView)
-        safeRemoveView(dismissView)
-        bubbleView    = null
-        quickAddView  = null
-        backdropView  = null
-        dismissView   = null
+        removeAllViews()
+        super.onDestroy()
     }
 
     // ─────────────────────────────────────────────────────────────────────
     // Bubble
     // ─────────────────────────────────────────────────────────────────────
 
+    private fun showBubble() {
+        hiddenTemporarily = false
+        if (bubbleView == null) addBubble()
+        updateNotification()
+    }
+
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun addBubble() {
-        val inflater = LayoutInflater.from(this)
-        val view = inflater.inflate(R.layout.bubble_layout, null)
-        bubbleView = view
-
-        val bubbleSize = dpToPx(56)
-
-        bubbleParams = WindowManager.LayoutParams(
+        val view = LayoutInflater.from(this).inflate(R.layout.bubble_layout, null)
+        val params = WindowManager.LayoutParams(
             bubbleSize,
             bubbleSize,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = screenWidth - bubbleSize - dpToPx(8)
             y = screenHeight / 3
         }
-
-        windowManager.addView(view, bubbleParams)
+        params.windowAnimations = 0
+        try {
+            windowManager.addView(view, params)
+        } catch (e: Exception) {
+            // Permission revoked between the check and now.
+            Log.w(TAG, "Could not add bubble view", e)
+            stopSelf()
+            return
+        }
+        bubbleView = view
+        bubbleParams = params
+        applyBubbleTheme()
+        view.contentDescription = "Bill Buddy quick add. Tap to add an expense."
+        view.setOnTouchListener { v, event -> handleBubbleTouch(v, event) }
         scheduleFade()
+    }
 
-        view.setOnTouchListener { v, event ->
-            handleBubbleTouch(v, event)
+    /** Gradient circle with a ₹ glyph and a small + badge, in the user's Bill Buddy theme colours. */
+    private fun applyBubbleTheme() {
+        val view = bubbleView ?: return
+        val p = BubbleTheme.load(this)
+        view.findViewById<TextView>(R.id.bubbleCircle)?.apply {
+            background = p.gradientOval(dpToPx(2), p.withAlpha(Color.WHITE, 0xCC))
+            setTextColor(p.onPrimary)
+        }
+        view.findViewById<TextView>(R.id.bubbleBadge)?.apply {
+            background = p.oval(Color.WHITE, dpToPx(1), p.withAlpha(p.primary, 0x55))
+            setTextColor(p.primary)
         }
     }
 
@@ -160,57 +297,53 @@ class FloatingBubbleService : Service() {
     private fun handleBubbleTouch(v: View, event: MotionEvent): Boolean {
         val params = bubbleParams ?: return false
 
-        when (event.action) {
+        when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                isDragging    = false
-                initialX      = params.x
-                initialY      = params.y
+                isDragging = false
+                initialX = params.x
+                initialY = params.y
                 initialTouchX = event.rawX
                 initialTouchY = event.rawY
                 handler.removeCallbacks(fadeRunnable)
-                bubbleView?.animate()?.alpha(1f)?.setDuration(150)?.start()
-                // Do NOT show dismiss zone on ACTION_DOWN!
+                v.animate().alpha(1f).setDuration(150).start()
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 val dx = (event.rawX - initialTouchX).toInt()
                 val dy = (event.rawY - initialTouchY).toInt()
-
-                // Only trigger drag when moving past threshold
-                if (!isDragging && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+                if (!isDragging && (abs(dx) > dpToPx(6) || abs(dy) > dpToPx(6))) {
                     isDragging = true
-                    showDismissZone() // Only show dismiss zone when actual dragging starts
+                    showDismissZone()
                 }
-
                 if (isDragging) {
-                    val bubbleSize = dpToPx(56)
-                    params.x = (initialX + dx).coerceIn(0, screenWidth - bubbleSize)
-                    params.y = (initialY + dy).coerceIn(dpToPx(8), screenHeight - bubbleSize - dpToPx(8))
-                    windowManager.updateViewLayout(bubbleView, params)
+                    params.x = (initialX + dx).coerceIn(0, max(0, screenWidth - bubbleSize))
+                    params.y = (initialY + dy).coerceIn(dpToPx(8), max(dpToPx(8), screenHeight - bubbleSize - dpToPx(8)))
+                    safeUpdate(bubbleView, params)
+                    setDismissHot(isOverDismissZone(params))
                 }
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
                 hideDismissZone()
-
                 if (isDragging) {
-                    val bubbleSize = dpToPx(56)
-                    // Check if dropped near bottom 15% of screen (dismiss zone)
-                    if (params.y + bubbleSize > screenHeight * 0.82) {
+                    if (isOverDismissZone(params)) {
                         hideBubbleTemporarily()
                         return true
                     }
-                    snapToEdge(params, bubbleSize)
+                    snapToEdge(params)
                 } else {
-                    // Tap — toggle quick-add form
-                    if (quickAddView == null) {
-                        openQuickAddForm()
-                    } else {
-                        closeQuickAddForm()
-                    }
+                    v.performClick()
+                    if (quickAddView == null) openQuickAddForm() else closeQuickAddForm()
                 }
+                scheduleFade()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                hideDismissZone()
+                if (isDragging) snapToEdge(params)
                 scheduleFade()
                 return true
             }
@@ -218,13 +351,21 @@ class FloatingBubbleService : Service() {
         return false
     }
 
-    private fun snapToEdge(params: WindowManager.LayoutParams, bubbleSize: Int) {
-        val midScreen = screenWidth / 2
-        val targetX = if (params.x + bubbleSize / 2 < midScreen) dpToPx(8)
+    /** Bubble centre within reach of the round ✕ target at the bottom centre. */
+    private fun isOverDismissZone(params: WindowManager.LayoutParams): Boolean {
+        val targetX = screenWidth / 2f
+        val targetY = screenHeight - dpToPx(DISMISS_BOTTOM_DP + DISMISS_SIZE_DP / 2).toFloat()
+        val dx = params.x + bubbleSize / 2f - targetX
+        val dy = params.y + bubbleSize / 2f - targetY
+        return dx * dx + dy * dy < dpToPx(90).toFloat().let { it * it }
+    }
+
+    private fun snapToEdge(params: WindowManager.LayoutParams) {
+        val targetX = if (params.x + bubbleSize / 2 < screenWidth / 2) dpToPx(8)
                       else screenWidth - bubbleSize - dpToPx(8)
-        params.x = targetX
-        params.y = params.y.coerceIn(dpToPx(8), screenHeight - bubbleSize - dpToPx(8))
-        windowManager.updateViewLayout(bubbleView, params)
+        params.x = max(0, targetX)
+        params.y = params.y.coerceIn(dpToPx(8), max(dpToPx(8), screenHeight - bubbleSize - dpToPx(8)))
+        safeUpdate(bubbleView, params)
     }
 
     private fun scheduleFade() {
@@ -232,469 +373,563 @@ class FloatingBubbleService : Service() {
         handler.postDelayed(fadeRunnable, FADE_DELAY_MS)
     }
 
+    private fun hideBubbleTemporarily() {
+        if (hiddenTemporarily && bubbleView == null) return
+        hiddenTemporarily = true
+        handler.removeCallbacks(fadeRunnable)
+        closeQuickAddForm(showBubbleAfter = false)
+        hideDismissZone()
+        val view = bubbleView
+        bubbleView = null
+        if (view != null) {
+            view.setOnTouchListener(null)
+            view.animate().alpha(0f).setDuration(200).withEndAction { safeRemoveView(view) }.start()
+        }
+        updateNotification()
+        Toast.makeText(this, "Bubble hidden. Open Bill Buddy or use the notification to show it again.", Toast.LENGTH_SHORT).show()
+    }
+
     // ─────────────────────────────────────────────────────────────────────
-    // Dismiss zone (styled banner at bottom, ONLY appears during drag)
+    // Dismiss zone (shown only while dragging; not touchable)
     // ─────────────────────────────────────────────────────────────────────
 
-    @SuppressLint("InflateParams")
+    private var dismissTarget: TextView? = null
+    private var dismissHot = false
+
+    /** Soft gradient at the bottom with a round ✕ target; the bubble is hidden when dropped on it. */
     private fun showDismissZone() {
         if (dismissView != null) return
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(0xCCEF4444.toInt()) // Soft translucent red
-            setPadding(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(16))
+        val p = BubbleTheme.load(this)
+        val container = FrameLayout(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0x99000000.toInt(), 0x00000000)
+            )
             alpha = 0f
-
-            val label = TextView(context).apply {
-                text = "✕  Drop here to hide bubble"
-                setTextColor(0xFFFFFFFF.toInt())
-                textSize = 14f
-                gravity = Gravity.CENTER
-            }
-            addView(label)
         }
-
+        val target = TextView(this).apply {
+            text = "✕"
+            textSize = 20f
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setTextColor(Color.WHITE)
+            background = p.oval(0x66000000, dpToPx(2), p.withAlpha(Color.WHITE, 0xB3))
+        }
+        val label = TextView(this).apply {
+            text = "Drag here to hide"
+            textSize = 12f
+            setTextColor(p.withAlpha(Color.WHITE, 0xE6))
+            gravity = Gravity.CENTER
+        }
+        container.addView(target, FrameLayout.LayoutParams(dpToPx(DISMISS_SIZE_DP), dpToPx(DISMISS_SIZE_DP),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dpToPx(DISMISS_BOTTOM_DP) })
+        container.addView(label, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+            .apply { bottomMargin = dpToPx(DISMISS_BOTTOM_DP - 22) })
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            dpToPx(72),
+            dpToPx(200),
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 0
+        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL }
+        if (safeAdd(container, params)) {
+            dismissView = container
+            dismissTarget = target
+            dismissHot = false
+            container.animate().alpha(1f).setDuration(160).start()
         }
+    }
 
-        dismissView = container
-        windowManager.addView(container, params)
-        container.animate().alpha(1f).setDuration(180).start()
+    private fun setDismissHot(hot: Boolean) {
+        if (hot == dismissHot) return
+        dismissHot = hot
+        val target = dismissTarget ?: return
+        val p = BubbleTheme.load(this)
+        target.background = if (hot) p.oval(0xFFEF4444.toInt(), dpToPx(2), Color.WHITE)
+                            else p.oval(0x66000000, dpToPx(2), p.withAlpha(Color.WHITE, 0xB3))
+        target.animate().scaleX(if (hot) 1.2f else 1f).scaleY(if (hot) 1.2f else 1f).setDuration(120).start()
+        if (hot) target.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
     }
 
     private fun hideDismissZone() {
         safeRemoveView(dismissView)
         dismissView = null
+        dismissTarget = null
+        dismissHot = false
     }
 
-    private fun hideBubbleTemporarily() {
-        // Stop any ongoing animations and callbacks
-        handler.removeCallbacksAndMessages(null)
-        bubbleView?.animate()?.cancel()
-        quickAddView?.animate()?.cancel()
-        dismissView?.animate()?.cancel()
+    // ─────────────────────────────────────────────────────────────────────
+    // Quick-add form
+    // ─────────────────────────────────────────────────────────────────────
 
-        // Notify React Native JS so the Settings toggle automatically switches to OFF
-        FloatingBubbleModule.instance?.notifyBubbleDismissed()
-
-        // Smooth fade out animation
-        bubbleView?.apply {
-            // Disable touch events during animation
-            isClickable = false
-            isFocusable = false
-
-            animate()
-                .alpha(0f)
-                .setDuration(250)
-                .withEndAction {
-                    // Clean up all views
-                    safeRemoveView(bubbleView)
-                    safeRemoveView(quickAddView)
-                    safeRemoveView(backdropView)
-                    safeRemoveView(dismissView)
-
-                    // Stop service after cleanup
-                    stopSelf()
-                }
-                .start()
+    /** Root that closes the form on Back (overlay windows do not get onBackPressed). */
+    private inner class FormRoot(context: Context) : FrameLayout(context) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) closeQuickAddForm()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
         }
-
-        Toast.makeText(this, "Bubble closed", Toast.LENGTH_SHORT).show()
     }
 
-    // ─────────────────────────────────────────────────────────────────────
-    // Quick-Add Form with Paid By & Split With
-    // ─────────────────────────────────────────────────────────────────────
-
-    @SuppressLint("InflateParams")
+    @SuppressLint("InflateParams", "ClickableViewAccessibility")
     private fun openQuickAddForm() {
         hideDismissZone()
-
-        // Hide the bubble when modal opens
+        handler.removeCallbacks(fadeRunnable)
         bubbleView?.visibility = View.GONE
 
-        // Add semi-transparent backdrop
-        showBackdrop()
+        val p = BubbleTheme.load(this)
 
-        val inflater = LayoutInflater.from(this)
-        val view = inflater.inflate(R.layout.quick_add_expense_layout, null)
-        quickAddView = view
-
-        // Beautifully centered with comfortable margins on all screen sizes
-        val formWidth  = Math.min(dpToPx(340), screenWidth - dpToPx(32))
-        val formHeight = WindowManager.LayoutParams.WRAP_CONTENT
-
-        val params = WindowManager.LayoutParams(
-            formWidth,
-            formHeight,
-            overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                    or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-            x = 0
-            y = Math.max(dpToPx(70), (screenHeight - dpToPx(500)) / 2)
+        // One full-screen window holds the dim scrim and the bottom sheet, so they appear and
+        // disappear together, and a tap outside the sheet is caught here (it used to fall through
+        // to the app underneath).
+        val root = FormRoot(this).apply {
+            setBackgroundColor(p.scrim)
+            isClickable = true
+            setOnClickListener { if (!isSaving) closeQuickAddForm() }
         }
+        val view = LayoutInflater.from(this).inflate(R.layout.quick_add_expense_layout, root, false)
+        view.isClickable = true // taps on the sheet itself must not close it
+        applyFormTheme(view, p)
+        root.addView(view, FrameLayout.LayoutParams(
+            min(screenWidth, dpToPx(560)),
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        ).apply { topMargin = dpToPx(56) })
 
-        windowManager.addView(view, params)
-        view.setOnTouchListener { _, event ->
-            if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                closeQuickAddForm()
-                true
+        // Keep the sheet above the navigation bar and the keyboard.
+        val basePaddingBottom = view.paddingBottom
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bottom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val nav = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+                max(ime, nav)
             } else {
-                false
+                @Suppress("DEPRECATION") insets.systemWindowInsetBottom
             }
-        }
-        view.alpha = 0f
-        view.animate().alpha(1f).setDuration(200).start()
-
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-        // Parse user + friends
-        val currentUser = prefs.getString(KEY_USER_DISPLAY, "You") ?: "You"
-        val friendsRaw  = prefs.getString(KEY_FRIENDS, "") ?: ""
-        val friendsList = if (friendsRaw.isNotEmpty()) friendsRaw.split(",").filter { it.isNotBlank() } else emptyList()
-
-        // Combine all people (Current user + all friends)
-        val allPeople = mutableListOf<String>()
-        if (currentUser.isNotEmpty()) allPeople.add(currentUser)
-        friendsList.forEach { if (!allPeople.contains(it)) allPeople.add(it) }
-
-        // Default Paid By to current user
-        selectedPaidBy = if (allPeople.contains(currentUser)) currentUser else (allPeople.firstOrNull() ?: "You")
-
-        // Default Split With to all people
-        selectedSplitWith.clear()
-        selectedSplitWith.addAll(allPeople)
-
-        // Setup Paid By chips
-        val paidByContainer = view.findViewById<LinearLayout>(R.id.paidByChipsContainer)
-        populatePaidByChips(paidByContainer, allPeople)
-
-        // Setup Split With chips
-        val splitWithContainer = view.findViewById<LinearLayout>(R.id.splitWithChipsContainer)
-        populateSplitWithChips(splitWithContainer, allPeople)
-
-        // Setup Category chips
-        val catString = prefs.getString(KEY_CATEGORIES, "Groceries,Utilities,Rent,Internet,Household Items,Entertainment,Other")
-        val categories = catString?.split(",")?.filter { it.isNotBlank() } ?: listOf("Groceries", "Other")
-        val categoryContainer = view.findViewById<LinearLayout>(R.id.categoryChipsContainer)
-        populateCategoryChips(categoryContainer, categories)
-
-        // Close button
-        view.findViewById<TextView>(R.id.btnCloseQuickAdd)?.setOnClickListener {
-            closeQuickAddForm()
-        }
-
-        // Save button
-        view.findViewById<TextView>(R.id.btnSaveExpense)?.setOnClickListener {
-            saveExpense(view, prefs)
-        }
-    }
-
-    private fun populatePaidByChips(container: LinearLayout, allPeople: List<String>) {
-        container.removeAllViews()
-        allPeople.forEach { person ->
-            val isSelected = (person == selectedPaidBy)
-            val chip = TextView(this).apply {
-                text = person
-                textSize = 13f
-                setTextColor(if (isSelected) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
-                setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
-                setBackgroundResource(if (isSelected) R.drawable.chip_selected_background else R.drawable.chip_unselected_background)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dpToPx(8), 0) }
-                layoutParams = lp
-                setOnClickListener {
-                    selectedPaidBy = person
-                    populatePaidByChips(container, allPeople)
-                }
-            }
-            container.addView(chip)
-        }
-    }
-
-    private fun populateSplitWithChips(container: LinearLayout, allPeople: List<String>) {
-        container.removeAllViews()
-
-        // "Select All" chip
-        val allSelected = allPeople.isNotEmpty() && selectedSplitWith.containsAll(allPeople)
-        val selectAllChip = TextView(this).apply {
-            text = "Select All"
-            textSize = 13f
-            setTextColor(if (allSelected) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
-            setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
-            setBackgroundResource(if (allSelected) R.drawable.chip_selected_background else R.drawable.chip_unselected_background)
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, dpToPx(8), 0) }
-            layoutParams = lp
-            setOnClickListener {
-                if (allSelected) {
-                    selectedSplitWith.clear()
-                } else {
-                    selectedSplitWith.clear()
-                    selectedSplitWith.addAll(allPeople)
-                }
-                populateSplitWithChips(container, allPeople)
-            }
-        }
-        container.addView(selectAllChip)
-
-        // Individual person chips
-        allPeople.forEach { person ->
-            val isSelected = selectedSplitWith.contains(person)
-            val chip = TextView(this).apply {
-                text = person
-                textSize = 13f
-                setTextColor(if (isSelected) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
-                setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
-                setBackgroundResource(if (isSelected) R.drawable.chip_selected_background else R.drawable.chip_unselected_background)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dpToPx(8), 0) }
-                layoutParams = lp
-                setOnClickListener {
-                    if (selectedSplitWith.contains(person)) {
-                        selectedSplitWith.remove(person)
-                    } else {
-                        selectedSplitWith.add(person)
-                    }
-                    populateSplitWithChips(container, allPeople)
-                }
-            }
-            container.addView(chip)
-        }
-    }
-
-    private fun populateCategoryChips(container: LinearLayout, categories: List<String>) {
-        container.removeAllViews()
-        categories.forEach { category ->
-            val isSelected = (category == selectedCategory)
-            val chip = TextView(this).apply {
-                text = category
-                textSize = 13f
-                setTextColor(if (isSelected) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt())
-                setPadding(dpToPx(14), dpToPx(8), dpToPx(14), dpToPx(8))
-                setBackgroundResource(if (isSelected) R.drawable.chip_selected_background else R.drawable.chip_unselected_background)
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { setMargins(0, 0, dpToPx(8), 0) }
-                layoutParams = lp
-                setOnClickListener {
-                    selectedCategory = category
-                    populateCategoryChips(container, categories)
-                }
-            }
-            container.addView(chip)
-        }
-    }
-
-    private fun closeQuickAddForm() {
-        val view = quickAddView ?: return
-        quickAddView = null
-
-        // Fade out modal and backdrop simultaneously
-        view.animate()?.alpha(0f)?.setDuration(200)?.withEndAction {
-            safeRemoveView(view)
-        }?.start()
-
-        // Hide backdrop with same timing
-        hideBackdrop()
-
-        // Show bubble after a brief delay to avoid flicker
-        handler.postDelayed({
-            bubbleView?.visibility = View.VISIBLE
-            bubbleView?.alpha = 1f
-        }, 150)
-    }
-
-    // ─────────────────────────────────────────────────────────────────────
-    // Backdrop for modal
-    // ─────────────────────────────────────────────────────────────────────
-
-    @SuppressLint("InflateParams")
-    private fun showBackdrop() {
-        if (backdropView != null) return
-
-        val backdrop = View(this).apply {
-            setBackgroundColor(0x80000000.toInt()) // Semi-transparent black (50% opacity)
-            alpha = 0f
+            view.setPadding(view.paddingLeft, view.paddingTop, view.paddingRight, basePaddingBottom + bottom)
+            insets
         }
 
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             overlayType,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 0
-            y = 0
+            // API 30+: we read the IME inset ourselves (no resize/pan jumps). Older: let it resize.
+            softInputMode = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            else
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
         }
-
-        backdropView = backdrop
-        windowManager.addView(backdrop, params)
-        backdrop.animate().alpha(1f).setDuration(200).start()
-    }
-
-    private fun hideBackdrop() {
-        val view = backdropView ?: return
-        backdropView = null
-        view.animate()?.alpha(0f)?.setDuration(150)?.withEndAction {
-            safeRemoveView(view)
-        }?.start()
-    }
-
-    // ─────────────────────────────────────────────────────────────────────
-    // Expense Saving (Dispatches to authenticated React Native Firebase JS)
-    // ─────────────────────────────────────────────────────────────────────
-
-    private fun saveExpense(formView: View, prefs: SharedPreferences) {
-        val description = formView.findViewById<EditText>(R.id.etDescription)?.text?.toString()?.trim() ?: ""
-        val amountStr   = formView.findViewById<EditText>(R.id.etAmount)?.text?.toString()?.trim() ?: ""
-        val amount      = amountStr.toDoubleOrNull() ?: 0.0
-
-        if (description.isEmpty()) {
-            showStatus(formView, "Please enter a description", isError = true)
+        if (!safeAdd(root, params)) {
+            bubbleView?.visibility = View.VISIBLE
             return
         }
-        if (amount <= 0) {
-            showStatus(formView, "Please enter a valid amount", isError = true)
-            return
-        }
-        if (selectedPaidBy.isEmpty()) {
-            showStatus(formView, "Please select who paid", isError = true)
-            return
-        }
-        if (selectedSplitWith.isEmpty()) {
-            showStatus(formView, "Please choose at least one person to split with", isError = true)
-            return
-        }
+        quickAddView = root
+        isSaving = false
 
-        val userId    = prefs.getString(KEY_USER_ID, null)
-        val sessionId = prefs.getString(KEY_SESSION_ID, null)
-
-        if (userId.isNullOrEmpty()) {
-            showStatus(formView, "Please open the app first to sync login", isError = true)
-            return
+        // Scrim fades in while the sheet slides up from the bottom.
+        root.alpha = 0f
+        root.animate().alpha(1f).setDuration(FORM_ANIM_MS).start()
+        view.translationY = screenHeight.toFloat()
+        view.post {
+            view.translationY = view.height.toFloat()
+            view.animate().translationY(0f).setDuration(FORM_ANIM_MS)
+                .setInterpolator(DecelerateInterpolator(1.6f)).start()
         }
 
-        val module = FloatingBubbleModule.instance
-        if (module == null) {
-            showStatus(formView, "App is closed. Please open Bill Buddy.", isError = true)
-            return
-        }
+        // People = the active session's friends (same list as the in-app form).
+        val people = BubblePrefs.readList(this, BubblePrefs.KEY_FRIENDS)
+        val me = BubblePrefs.prefs(this).getString(BubblePrefs.KEY_USER_DISPLAY, "")?.trim().orEmpty()
+        selectedPaidBy = people.firstOrNull { it.equals(me, ignoreCase = true) } ?: people.firstOrNull().orEmpty()
+        selectedSplitWith.clear()
+        selectedSplitWith.addAll(people)
 
-        showStatus(formView, "Saving expense...", isError = false)
+        val categories = BubblePrefs.readList(this, BubblePrefs.KEY_CATEGORIES).ifEmpty { BubblePrefs.DEFAULT_CATEGORIES }
+        selectedCategory = categories.firstOrNull { it == "Groceries" } ?: categories.first()
 
-        val now     = Date()
-        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+        populatePaidByChips(view.findViewById(R.id.paidByChipsContainer), people)
+        populateSplitWithChips(view.findViewById(R.id.splitWithChipsContainer), people)
+        populateCategoryChips(view.findViewById(R.id.categoryChipsContainer), categories)
 
-        val expenseMap = com.facebook.react.bridge.Arguments.createMap().apply {
-            putString("description", description)
-            putDouble("amount", amount)
-            putString("paidBy", selectedPaidBy)
-            val splitArray = com.facebook.react.bridge.Arguments.createArray()
-            selectedSplitWith.forEach { splitArray.pushString(it) }
-            putArray("splitWith", splitArray)
-            putString("category", selectedCategory)
-            putString("date", dateFmt.format(now))
-            putString("time", timeFmt.format(now))
-            putString("sessionId", sessionId ?: "")
-            putString("userId", userId)
-        }
+        view.findViewById<TextView>(R.id.btnCloseQuickAdd)?.setOnClickListener { closeQuickAddForm() }
+        val saveButton = view.findViewById<TextView>(R.id.btnSaveExpense)
+        saveButton?.setOnClickListener { saveExpense(view, saveButton) }
 
-        module.sendQuickAddExpenseEvent(expenseMap) { success, errorMsg ->
-            if (success) {
-                showStatus(formView, "✓ Expense added!", isError = false)
-                handler.postDelayed({ closeQuickAddForm() }, 1000)
-            } else {
-                showStatus(formView, "Failed: ${errorMsg ?: "Could not save"}", isError = true)
+        val userId = BubblePrefs.prefs(this).getString(BubblePrefs.KEY_USER_ID, null)
+        when {
+            userId.isNullOrEmpty() -> {
+                showStatus(view, "Open Bill Buddy and sign in first.", isError = true)
+                setSaveEnabled(saveButton, false)
+            }
+            people.isEmpty() -> {
+                showStatus(view, "Add friends to this session in Bill Buddy first.", isError = true)
+                setSaveEnabled(saveButton, false)
             }
         }
+        view.findViewById<EditText>(R.id.etAmount)?.requestFocus()
+    }
+
+    private fun chip(label: String, selected: Boolean, onClick: () -> Unit): TextView {
+        val p = BubbleTheme.load(this)
+        val radius = dpToPx(20).toFloat()
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+            minHeight = dpToPx(38)
+            setTypeface(typeface, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            setTextColor(if (selected) p.onPrimary else p.text)
+            setPadding(dpToPx(16), dpToPx(9), dpToPx(16), dpToPx(9))
+            background = p.ripple(
+                if (selected) p.rounded(p.primary, radius)
+                else p.rounded(p.field, radius, dpToPx(1), p.border),
+                rippleOnPrimary = selected
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, dpToPx(8), 0) }
+            isSelected = selected
+            contentDescription = if (selected) "$label, selected" else label
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** Applies the theme colours and shapes to the inflated quick-add sheet. */
+    private fun applyFormTheme(view: View, p: BubblePalette) {
+        view.background = p.topRounded(p.sheet, dpToPx(28).toFloat())
+        view.elevation = dpToPx(16).toFloat()
+        view.findViewById<View>(R.id.sheetHandle)?.background = p.rounded(p.handle, dpToPx(2).toFloat())
+        view.findViewById<TextView>(R.id.tvTitle)?.setTextColor(p.text)
+        view.findViewById<TextView>(R.id.tvSubtitle)?.setTextColor(p.textSecondary)
+        view.findViewById<TextView>(R.id.btnCloseQuickAdd)?.apply {
+            setTextColor(p.textSecondary)
+            background = p.ripple(p.oval(p.field))
+        }
+        view.findViewById<View>(R.id.amountRow)?.background =
+            p.rounded(p.withAlpha(p.primary, if (p.dark) 0x26 else 0x14), dpToPx(18).toFloat(), dpToPx(1), p.withAlpha(p.primary, 0x40))
+        view.findViewById<TextView>(R.id.tvCurrency)?.setTextColor(p.primary)
+        view.findViewById<EditText>(R.id.etAmount)?.apply {
+            setTextColor(p.text)
+            setHintTextColor(p.hint)
+        }
+        view.findViewById<EditText>(R.id.etDescription)?.apply {
+            background = p.rounded(p.field, dpToPx(14).toFloat(), dpToPx(1), p.border)
+            setTextColor(p.text)
+            setHintTextColor(p.hint)
+        }
+        listOf(R.id.lblPaidBy, R.id.lblSplitWith, R.id.lblCategory).forEach {
+            view.findViewById<TextView>(it)?.setTextColor(p.textSecondary)
+        }
+        view.findViewById<TextView>(R.id.btnSaveExpense)?.background =
+            p.ripple(p.gradientButton(dpToPx(16).toFloat()), rippleOnPrimary = true)
+    }
+
+    private fun categoryLabel(category: String): String =
+        CATEGORY_EMOJI[category.trim().lowercase()]?.let { "$it  $category" } ?: category
+
+    private fun populatePaidByChips(container: LinearLayout?, people: List<String>) {
+        container ?: return
+        container.removeAllViews()
+        people.forEach { person ->
+            container.addView(chip(person, person == selectedPaidBy) {
+                selectedPaidBy = person
+                populatePaidByChips(container, people)
+            })
+        }
+    }
+
+    private fun populateSplitWithChips(container: LinearLayout?, people: List<String>) {
+        container ?: return
+        container.removeAllViews()
+        val allSelected = people.isNotEmpty() && selectedSplitWith.containsAll(people)
+        container.addView(chip("Everyone", allSelected) {
+            selectedSplitWith.clear()
+            if (!allSelected) selectedSplitWith.addAll(people)
+            populateSplitWithChips(container, people)
+        })
+        people.forEach { person ->
+            container.addView(chip(person, selectedSplitWith.contains(person)) {
+                if (!selectedSplitWith.remove(person)) selectedSplitWith.add(person)
+                populateSplitWithChips(container, people)
+            })
+        }
+    }
+
+    private fun populateCategoryChips(container: LinearLayout?, categories: List<String>) {
+        container ?: return
+        container.removeAllViews()
+        categories.forEach { category ->
+            container.addView(chip(categoryLabel(category), category == selectedCategory) {
+                selectedCategory = category
+                populateCategoryChips(container, categories)
+            })
+        }
+    }
+
+    private fun closeQuickAddForm(showBubbleAfter: Boolean = true) {
+        val root = quickAddView ?: return
+        quickAddView = null
+        isSaving = false
+        root.setOnClickListener(null)
+        root.isClickable = false
+
+        // Hide the keyboard first: removing a window with the IME up makes the pan reset and the
+        // card jump while it fades, which looked like a flicker.
+        try {
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            root.findFocus()?.clearFocus()
+            imm.hideSoftInputFromWindow(root.windowToken, 0)
+        } catch (_: Exception) {}
+
+        val sheet = (root as? ViewGroup)?.getChildAt(0)
+        sheet?.animate()?.translationY(sheet.height.toFloat())?.setDuration(FORM_CLOSE_MS)
+            ?.setInterpolator(android.view.animation.AccelerateInterpolator())?.start()
+        root.animate().alpha(0f).setDuration(FORM_CLOSE_MS).withEndAction {
+            safeRemoveView(root)
+            if (showBubbleAfter && !hiddenTemporarily && quickAddView == null) {
+                bubbleView?.let {
+                    it.alpha = 0f
+                    it.visibility = View.VISIBLE
+                    it.animate().alpha(1f).setDuration(160).start()
+                }
+                scheduleFade()
+            }
+        }.start()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Saving
+    // ─────────────────────────────────────────────────────────────────────
+
+    private fun saveExpense(formView: View, saveButton: TextView?) {
+        if (isSaving) return
+        val description = formView.findViewById<EditText>(R.id.etDescription)?.text?.toString()?.trim().orEmpty()
+        val amountStr = formView.findViewById<EditText>(R.id.etAmount)?.text?.toString()?.trim()?.replace(',', '.').orEmpty()
+        val amount = amountStr.toDoubleOrNull() ?: 0.0
+
+        when {
+            description.isEmpty() -> return showStatus(formView, "Please enter a description", isError = true)
+            !AMOUNT_PATTERN.matches(amountStr) || amount <= 0.0 ->
+                return showStatus(formView, "Enter an amount like 250 or 99.50", isError = true)
+            selectedPaidBy.isEmpty() -> return showStatus(formView, "Please select who paid", isError = true)
+            selectedSplitWith.isEmpty() -> return showStatus(formView, "Choose at least one person to split with", isError = true)
+        }
+
+        val prefs = BubblePrefs.prefs(this)
+        val userId = prefs.getString(BubblePrefs.KEY_USER_ID, null)
+        val sessionId = prefs.getString(BubblePrefs.KEY_SESSION_ID, null)
+        if (userId.isNullOrEmpty() || sessionId.isNullOrEmpty()) {
+            return showStatus(formView, "Open Bill Buddy and sign in first.", isError = true)
+        }
+
+        val now = Date()
+        val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(now)
+        val queueId = UUID.randomUUID().toString()
+
+        // 1) Queue durably first, so nothing is lost even if the app/JS never answers.
+        //    queueId also becomes the Firestore document id, so retries never duplicate.
+        val queued = JSONObject().apply {
+            put("queueId", queueId)
+            put("description", description)
+            put("amount", amount)
+            put("paidBy", selectedPaidBy)
+            put("splitWith", JSONArray(selectedSplitWith.toList()))
+            put("category", selectedCategory)
+            put("date", date)
+            put("time", time)
+            put("createdAt", now.time)
+            put("sessionId", sessionId)
+            put("userId", userId)
+        }
+        if (!BubblePrefs.enqueue(this, queued)) {
+            return showStatus(formView, "Too many unsynced expenses. Open Bill Buddy to sync them.", isError = true)
+        }
+
+        isSaving = true
+        setSaveEnabled(saveButton, false)
+        showStatus(formView, "Saving…", isError = false)
+
+        // 2) Save it now via the Headless JS task (works in background / when the app is closed).
+        val timeout = Runnable {
+            BubbleSaveResults.unregister(queueId)
+            if (quickAddView == null || formView.parent !== quickAddView) return@Runnable
+            // Still queued safely; it syncs as soon as the task finishes or the app opens.
+            showStatus(formView, "✓ Saved. It will sync shortly.", isError = false)
+            handler.postDelayed({ closeQuickAddForm() }, 1400)
+        }
+        BubbleSaveResults.register(queueId) { success, message ->
+            handler.removeCallbacks(timeout)
+            // Ignore late results for a form that was closed (or replaced) meanwhile.
+            if (quickAddView == null || formView.parent !== quickAddView) return@register
+            if (success) {
+                showStatus(formView, message ?: "✓ Expense added!", isError = false)
+                handler.postDelayed({ closeQuickAddForm() }, if (message != null) 1600L else 900L)
+            } else {
+                isSaving = false
+                setSaveEnabled(saveButton, true)
+                showStatus(formView, message ?: "Could not save. Please try again.", isError = true)
+            }
+        }
+        handler.postDelayed(timeout, SAVE_RESULT_TIMEOUT_MS)
+        QuickAddTaskService.start(this)
+    }
+
+    private fun setSaveEnabled(button: TextView?, enabled: Boolean) {
+        button ?: return
+        button.isEnabled = enabled
+        button.alpha = if (enabled) 1f else 0.5f
     }
 
     private fun showStatus(formView: View, message: String, isError: Boolean) {
         val tv = formView.findViewById<TextView>(R.id.tvStatus) ?: return
+        val p = BubbleTheme.load(this)
+        val color = if (isError) p.error else p.success
         tv.text = message
-        tv.setTextColor(if (isError) 0xFFEF4444.toInt() else 0xFF10B981.toInt())
+        tv.setTextColor(color)
+        tv.background = p.rounded(p.withAlpha(color, 0x1F), dpToPx(12).toFloat())
         tv.visibility = View.VISIBLE
+        // Make sure the message is visible even if the content is scrolled.
+        (formView.findViewById<View>(R.id.sheetScroll) as? ScrollView)?.post {
+            (formView.findViewById<View>(R.id.sheetScroll) as? ScrollView)?.smoothScrollTo(0, tv.bottom)
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────
-    // Notification
+    // Foreground notification
     // ─────────────────────────────────────────────────────────────────────
+
+    private fun startInForeground(): Boolean = try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID, buildNotification())
+        }
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "startForeground failed", e)
+        false
+    }
+
+    private fun updateNotification() {
+        try {
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(NOTIF_ID, buildNotification())
+        } catch (_: Exception) {}
+    }
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 NOTIF_CHANNEL_ID,
-                "Quick-Add Bubble",
-                NotificationManager.IMPORTANCE_LOW
+                "Quick-add bubble",
+                NotificationManager.IMPORTANCE_MIN
             ).apply {
-                description = "Floating bubble for quick expense entry"
+                description = "Shown while the floating quick-add bubble is on"
                 setShowBadge(false)
             }
-            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .createNotificationChannel(channel)
+            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
         }
     }
 
-    private fun buildNotification(): Notification {
-        val openIntent = Intent(this, MainActivity::class.java)
-        val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+    private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(this, FloatingBubbleService::class.java).setAction(action)
+        return PendingIntent.getService(
+            this, requestCode, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        else
-            PendingIntent.FLAG_UPDATE_CURRENT
-        val pendingIntent = PendingIntent.getActivity(this, 0, openIntent, pendingFlags)
+        )
+    }
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    @Suppress("DEPRECATION")
+    private fun buildNotification(): Notification {
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             Notification.Builder(this, NOTIF_CHANNEL_ID)
-                .setContentTitle("Quick-add bubble is active")
-                .setContentText("Tap to open Bill Buddy")
-                .setSmallIcon(android.R.drawable.ic_input_add)
-                .setContentIntent(pendingIntent)
-                .setOngoing(true)
-                .build()
+        else
+            Notification.Builder(this).setPriority(Notification.PRIORITY_MIN)
+
+        builder
+            .setSmallIcon(android.R.drawable.ic_input_add)
+            .setContentTitle(if (hiddenTemporarily) "Quick-add bubble hidden" else "Quick-add bubble is active")
+            .setContentText(if (hiddenTemporarily) "Tap Show to bring it back" else "Tap the bubble to add an expense")
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setShowWhen(false)
+
+        if (hiddenTemporarily) {
+            builder.addAction(Notification.Action.Builder(null, "Show", servicePendingIntent(ACTION_SHOW, 1)).build())
         } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setContentTitle("Quick-add bubble is active")
-                .setContentText("Tap to open Bill Buddy")
-                .setSmallIcon(android.R.drawable.ic_input_add)
-                .setContentIntent(pendingIntent)
-                .setOngoing(true)
-                .build()
+            builder.addAction(Notification.Action.Builder(null, "Hide", servicePendingIntent(ACTION_HIDE, 2)).build())
+        }
+        builder.addAction(Notification.Action.Builder(null, "Turn off", servicePendingIntent(ACTION_TURN_OFF, 3)).build())
+        return builder.build()
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // Helpers
+    // ─────────────────────────────────────────────────────────────────────
+
+    @Suppress("DEPRECATION")
+    private fun updateScreenSize() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            screenWidth = bounds.width()
+            screenHeight = bounds.height()
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            screenWidth = metrics.widthPixels
+            screenHeight = metrics.heightPixels
         }
     }
 
-    private fun dpToPx(dp: Int): Int =
-        (dp * resources.displayMetrics.density).toInt()
+    private fun removeAllViews() {
+        listOf(bubbleView, quickAddView, backdropView, dismissView).forEach { safeRemoveView(it) }
+        bubbleView = null
+        quickAddView = null
+        backdropView = null
+        dismissView = null
+    }
 
+    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
+
+    private fun safeAdd(view: View, params: WindowManager.LayoutParams): Boolean = try {
+        params.windowAnimations = 0 // we animate the views ourselves; see safeRemoveView
+        windowManager.addView(view, params)
+        true
+    } catch (e: Exception) {
+        Log.w(TAG, "addView failed", e)
+        false
+    }
+
+    private fun safeUpdate(view: View?, params: WindowManager.LayoutParams) {
+        try {
+            if (view?.isAttachedToWindow == true) windowManager.updateViewLayout(view, params)
+        } catch (_: Exception) {}
+    }
+
+    /**
+     * Removes an overlay window with no system exit animation. With the default animation the
+     * window's last fully-opaque frame was shown again for a couple of frames after our own fade
+     * had finished, which looked like the form flickering back before closing.
+     */
     private fun safeRemoveView(view: View?) {
         try {
-            if (view != null && view.windowToken != null) {
+            if (view != null && view.isAttachedToWindow) {
+                view.visibility = View.INVISIBLE
                 windowManager.removeView(view)
             }
         } catch (_: Exception) {}
