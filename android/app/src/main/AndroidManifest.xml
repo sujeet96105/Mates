@@ -73,7 +73,11 @@
         android:name=".bubble.FloatingBubbleService"
         android:foregroundServiceType="specialUse"
         android:exported="false"
-        android:stopWithTask="false" />
+        android:stopWithTask="false">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="Floating quick-add button for logging shared expenses over other apps" />
+      </service>
       -->
 
     </application>

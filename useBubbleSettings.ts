@@ -88,7 +88,7 @@ export function useBubbleSettings() {
 
         const sid = data.sessionId || activeSessionId || '';
         if (!sid) {
-          FloatingBubble.onExpenseSaveResult(false, 'Please select or create a session in Mates first.');
+          FloatingBubble.onExpenseSaveResult(false, 'Please select or create a session in Bill Buddy first.');
           isProcessing = false;
           return;
         }

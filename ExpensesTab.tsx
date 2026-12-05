@@ -66,7 +66,7 @@ const ExpenseListItem = memo(({ item, styles, onRemoveExpense }: ExpenseListItem
         <Text style={styles.expenseAmount}>Rs {amount.toFixed(2)}</Text>
       </View>
       <Text style={styles.expenseDetails}>Paid by: {item.paidBy}</Text>
-      <Text style={styles.expenseDetails}>Split with: {Array.isArray(item.splitWith) ? item.splitWith.join(', ') : ''}</Text>
+      <Text style={styles.expenseDetails}>Split with: {Array.isArray(item.splitWith) && item.splitWith.length > 0 ? item.splitWith.join(', ') : 'Everyone'}</Text>
       <Text style={styles.expenseDate}>{item.date} {item.time}</Text>
       <Text style={styles.expenseDetails}>Category: {item.category}</Text>
       <TouchableOpacity

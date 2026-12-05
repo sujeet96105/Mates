@@ -14,7 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './useTheme';
-import BillBuddyLogo from './MatesLogo';
+import BillBuddyLogo from './BillBuddyLogo';
 import { useAppMessage } from './AppMessage';
 
 // Login Screen Component

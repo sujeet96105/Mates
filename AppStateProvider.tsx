@@ -18,59 +18,9 @@ import {
 } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppMessage } from './AppMessage';
-
-// Define interfaces/types (copy from App.tsx as needed)
-interface Expense {
-  id?: number;
-  description: string;
-  amount: number;
-  paidBy: string;
-  splitWith: string[];
-  date: string;
-  time: string;
-  category: string;
-  userId?: string;
-  firestoreId?: string;
-  createdAt?: number;
-  sessionId?: string;
-}
-
-interface Balance {
-  paid: number;
-  owes: number;
-  balance: number;
-}
-
-interface SummaryData {
-  [friend: string]: Balance;
-}
-
-type StoredData = {
-  expenses: Expense[];
-  friends: string[];
-  categories: string[];
-};
-
-type SettlementItem = { text: string; key: string } | { key: string; from: string; to: string; amount: number };
-
-const DEFAULT_CATEGORIES = [
-  'Groceries',
-  'Utilities',
-  'Rent',
-  'Internet',
-  'Household Items',
-  'Entertainment',
-  'Other',
-];
-
-// Expense sessions
-interface ExpenseSession {
-  sessionId: string; // Firestore document ID
-  sessionName: string;
-  sessionType: string; // e.g., Personal, Trip
-  createdDate: number; // epoch millis
-  userId: string;
-}
+import { DEFAULT_CATEGORIES } from './src/domain/types';
+import type { Expense, ExpenseSession, SettlementItem, SummaryData } from './src/domain/types';
+import { computeBalances, computeSettlements, dedupeExpenses } from './src/domain/balances';
 
 // Context value type
 interface AppStateContextType {
@@ -487,96 +437,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Saving to Firestore is handled explicitly in action handlers (e.g., handleAddRoommate, confirmAddCategory).
 
 
-  const summaryData = useMemo<SummaryData>(() => {
-    const balances: { [key: string]: Balance } = {};
-    friends.forEach((mate) => {
-      balances[mate] = { paid: 0, owes: 0, balance: 0 };
-    });
+  const summaryData = useMemo<SummaryData>(() => computeBalances(expenses, friends), [expenses, friends]);
 
-    // Deduplicate expenses to ensure accurate calculations
-    const uniqueMap = new Map<string, Expense>();
-    expenses.forEach((e) => {
-      const key = e.firestoreId || (e.id ? `id-${e.id}` : `${e.date}-${e.time}-${e.description}-${e.amount}-${e.paidBy}`);
-      if (!uniqueMap.has(key)) {
-        uniqueMap.set(key, e);
-      }
-    });
-    const uniqueExpenses = Array.from(uniqueMap.values());
-
-    uniqueExpenses.forEach((expense) => {
-      const payer = expense.paidBy;
-      const amount = Number(expense.amount);
-      const splitWith = expense.splitWith.length > 0 ? expense.splitWith : [...friends];
-      const splitAmount = splitWith.length > 0 ? amount / splitWith.length : 0;
-      if (balances[payer]) {
-        balances[payer].paid += amount;
-      }
-      splitWith.forEach((mate) => {
-        if (balances[mate]) {
-          balances[mate].owes += splitAmount;
-        }
-      });
-    });
-    friends.forEach((mate) => {
-      if (balances[mate]) {
-        balances[mate].balance = balances[mate].paid - balances[mate].owes;
-      }
-    });
-    return balances;
-  }, [expenses, friends]);
-
-  const settlements = useMemo<SettlementItem[]>(() => {
-    const creditors: { name: string; amount: number }[] = [];
-    const debtors: { name: string; amount: number }[] = [];
-    friends.forEach((mate) => {
-      if (summaryData[mate]?.balance > 0) {
-        creditors.push({ name: mate, amount: summaryData[mate].balance });
-      } else if (summaryData[mate]?.balance < 0) {
-        debtors.push({ name: mate, amount: -summaryData[mate].balance });
-      }
-    });
-    creditors.sort((a, b) => b.amount - a.amount);
-    debtors.sort((a, b) => b.amount - a.amount);
-    const settlementItems: SettlementItem[] = [];
-    if (creditors.length > 0 && debtors.length > 0) {
-      settlementItems.push({ text: 'Recommended Settlements', key: 'header' });
-    } else {
-      settlementItems.push({ text: 'No settlements needed at this time', key: 'no-settlements' });
-    }
-    let creditorIndex = 0;
-    let debtorIndex = 0;
-    while (creditorIndex < creditors.length && debtorIndex < debtors.length) {
-      const creditor = creditors[creditorIndex];
-      const debtor = debtors[debtorIndex];
-      const amount = Math.min(creditor.amount, debtor.amount);
-      const roundedAmount = Math.round(amount * 100) / 100;
-      if (roundedAmount > 0) {
-        settlementItems.push({ key: `payment-${debtorIndex}-${creditorIndex}`, from: debtor.name, to: creditor.name, amount: roundedAmount });
-      }
-      creditor.amount -= amount;
-      debtor.amount -= amount;
-      if (creditor.amount < 0.01) {
-        creditorIndex++;
-      }
-      if (debtor.amount < 0.01) {
-        debtorIndex++;
-      }
-    }
-    return settlementItems;
-  }, [friends, summaryData]);
+  const settlements = useMemo<SettlementItem[]>(() => computeSettlements(summaryData, friends), [friends, summaryData]);
 
   const getFilteredExpenses = useCallback(() => {
-    // Deduplicate expenses before filtering
-    const uniqueMap = new Map<string, Expense>();
-    expenses.forEach((e) => {
-      const key = e.firestoreId || (e.id ? `id-${e.id}` : `${e.date}-${e.time}-${e.description}-${e.amount}-${e.paidBy}`);
-      if (!uniqueMap.has(key)) {
-        uniqueMap.set(key, e);
-      }
-    });
-    const uniqueExpenses = Array.from(uniqueMap.values());
-
-    return uniqueExpenses.filter(expense => {
+    return dedupeExpenses(expenses).filter(expense => {
       // Check if category matches
       let matchesCategory = true;
       if (categoryFilter !== 'All') {
@@ -617,6 +483,21 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       });
       return;
     }
+
+    // Default: split with everyone except the payer when nothing is selected.
+    // This matches the summaryData fallback logic so balances are always consistent.
+    const effectiveSplitWith = Array.isArray(newExpense.splitWith) && newExpense.splitWith.length > 0
+      ? newExpense.splitWith
+      : friends.filter(f => f !== newExpense.paidBy);
+
+    if (effectiveSplitWith.length === 0 && friends.length <= 1) {
+      showMessage({
+        title: 'Add friends first',
+        message: 'Add at least one other person to split with.',
+        variant: 'warning',
+      });
+      return;
+    }
     
     setIsAddingExpense(true);
     try {
@@ -647,6 +528,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       
       const expenseToAdd: Expense = {
         ...newExpense,
+        splitWith: effectiveSplitWith,
         id: Date.now(), // Keep numeric ID for local operations
         userId: user.uid,
         sessionId: sid,
@@ -890,8 +772,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
     const uniqueExpenses = Array.from(uniqueMap.values());
 
+    // Track each person's total share across all expenses for correct average
+    let totalPersonShares = 0;
+    let totalParticipantCount = 0;
+
     uniqueExpenses.forEach(expense => {
       const amount = Number(expense.amount);
+      if (isNaN(amount) || amount <= 0) return;
       stats.total += amount;
       if (!stats.byCategory[expense.category]) {
         stats.byCategory[expense.category] = 0;
@@ -900,12 +787,23 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (amount > stats.highest.amount) {
         stats.highest = { amount: amount, description: expense.description };
       }
+      // Count actual participants for this expense to compute a fair average
+      const payer = expense.paidBy?.trim();
+      const splitWithRaw = (expense.splitWith.length > 0
+        ? expense.splitWith
+        : friends.filter(f => f !== payer)
+      ).map(name => name?.trim()).filter(Boolean);
+      const participantCount = new Set([payer, ...splitWithRaw]).size;
+      totalPersonShares += amount;      // total expense amount distributed
+      totalParticipantCount += participantCount; // weighted by participants
     });
-    if (friends.length > 0) {
-      stats.averagePerRoommate = stats.total / friends.length;
+
+    // averagePerRoommate = weighted average cost per person per expense
+    if (friends.length > 0 && uniqueExpenses.length > 0) {
+      stats.averagePerRoommate = totalPersonShares / (totalParticipantCount > 0 ? totalParticipantCount / uniqueExpenses.length : friends.length);
     }
     return stats;
-  }, [expenses, friends.length]);
+  }, [expenses, friends]);
 
   const contextValue = useMemo<AppStateContextType>(() => ({
     activeTab,

@@ -1,8 +1,7 @@
 // firebase.ts - Firebase initialization with Auth and Firestore
 import { initializeApp, getApps, FirebaseApp } from "firebase/app";
-import { getFirestore, initializeFirestore, Firestore, connectFirestoreEmulator, enableNetwork, disableNetwork, setLogLevel } from "firebase/firestore";
-import { collection, addDoc, serverTimestamp, onSnapshot, getDocs, doc, deleteDoc, query, where, writeBatch, DocumentReference } from "firebase/firestore";
-import { configureFirestoreForReactNative, FirestoreNetworkManager } from "./firestore-config";
+import { initializeFirestore, Firestore, enableNetwork, disableNetwork, setLogLevel } from "firebase/firestore";
+import { collection, getDocs, doc, query, where, writeBatch } from "firebase/firestore";
 import {
   initializeAuth,
   getAuth,
@@ -33,7 +32,6 @@ const firebaseConfig = {
 let app: FirebaseApp;
 let db: Firestore;
 let auth: ReturnType<typeof initializeAuth>;
-let firestoreNetworkManager: FirestoreNetworkManager;
 
 // Ensure initializeAuth is called only once across Fast Refresh
 declare const global: any;
@@ -78,14 +76,9 @@ try {
     if (typeof global !== 'undefined') global.__FIRESTORE__ = db;
   }
 
-  // Configure Firestore for React Native to prevent WebChannel errors
-  const cleanupErrorHandling = configureFirestoreForReactNative(db);
   // Reduce Firestore SDK log noise to only errors
   try { setLogLevel('error'); } catch {}
-  
-  // Initialize network manager
-  firestoreNetworkManager = new FirestoreNetworkManager(db);
-  
+
   console.log("Firestore initialized successfully with React Native configuration");
 } catch (error) {
   console.error("Firebase initialization error:", (error as Error).message);
@@ -128,58 +121,6 @@ const enableFirestoreNetwork = async () => {
   } catch (error) {
     console.error("Error enabling Firestore network:", error);
   }
-};
-
-// ----------------------
-// Trip-based expense helpers (users/{userId}/trips/{tripId}/expenses)
-// ----------------------
-type TripExpense = {
-  amount: number;
-  category: string;
-  description: string;
-  paidBy: string;
-};
-
-const addTripExpense = async (userId: string, tripId: string, expense: TripExpense) => {
-  const expenseRef = collection(db, 'users', userId, 'trips', tripId, 'expenses');
-  const docRef = await addDoc(expenseRef, {
-    ...expense,
-    createdAt: serverTimestamp(),
-  });
-  return docRef.id;
-};
-
-const subscribeToTripExpenses = (
-  userId: string,
-  tripId: string,
-  callback: (expenses: any[]) => void
-) => {
-  const expenseRef = collection(db, 'users', userId, 'trips', tripId, 'expenses');
-  const unsubscribe = onSnapshot(
-    expenseRef,
-    (snapshot) => {
-      const expenses: any[] = [];
-      snapshot.forEach((docSnapshot) => {
-        expenses.push({ id: docSnapshot.id, ...docSnapshot.data() });
-      });
-      callback(expenses);
-    },
-    (error) => {
-      console.warn('Firestore snapshot error (expenses):', error?.message || error);
-    }
-  );
-  return unsubscribe;
-};
-
-const getTripTotalExpenses = async (userId: string, tripId: string) => {
-  const expenseRef = collection(db, 'users', userId, 'trips', tripId, 'expenses');
-  const snapshot = await getDocs(expenseRef);
-  let total = 0;
-  snapshot.forEach((docSnapshot) => {
-    const data = docSnapshot.data() as any;
-    total += Number(data.amount) || 0;
-  });
-  return total;
 };
 
 const disableFirestoreNetwork = async () => {
@@ -477,6 +418,17 @@ const deleteAllUserData = async (uid: string): Promise<void> => {
     await flush();
   } catch {}
 
+  // 1c) users/{uid}/sessions (current schema). Deleting users/{uid} does NOT remove subcollections.
+  try {
+    const userSessionsSnap = await getDocs(collection(db, 'users', uid, 'sessions'));
+    for (const d of userSessionsSnap.docs) {
+      buffer.delete(d.ref);
+      opCount++;
+      if (opCount >= chunkSize) await flush();
+    }
+    await flush();
+  } catch {}
+
   // 2) Top-level expenses where userId == uid
   try {
     const topExpensesQ = query(collection(db, 'expenses'), where('userId', '==', uid));
@@ -536,7 +488,6 @@ export {
   app,
   db,
   auth,
-  firestoreNetworkManager,
   enableFirestoreNetwork,
   disableFirestoreNetwork,
   registerUser,
@@ -549,9 +500,6 @@ export {
   sendVerificationEmail,
   checkEmailVerification,
   refreshUserVerificationStatus,
-  addTripExpense,
-  subscribeToTripExpenses,
-  getTripTotalExpenses,
   deleteAllUserData,
   deleteAccountAndData
 };

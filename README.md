@@ -1,97 +1,80 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# Bill Buddy
 
-# Getting Started
+Split shared expenses with friends: log who paid, see who owes whom, and settle up with the fewest payments.
+Android app built with React Native 0.80 and Firebase. ("Mates" is the internal project and component name; the published app is **Bill Buddy**, package `com.billbuddy.app`.)
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
+## Features
+- Email/password accounts (Firebase Auth, persisted with AsyncStorage)
+- Expense sessions (trips/groups), each with its own friends, categories and expenses, synced live from Firestore with an offline cache
+- Per-person balances and recommended settlements
+- Category/date filters and spending insights
+- PDF export (saved to Downloads via a native module, with a notification to open it)
+- Account and data deletion (in-app plus a Cloud Function backstop)
+- AdMob banner and native ads
+- Floating quick-add bubble (Android overlay service). **Disabled for release**; see "Floating bubble" below.
 
-## Step 1: Start Metro
+## Project layout
+| Path | What it is |
+|---|---|
+| `index.js`, `App.tsx`, `App.styles.ts` | Entry point, app shell, tabs, header |
+| `AppStateProvider.tsx` | App state: Firestore listeners, cache, expense/session/friend actions |
+| `src/domain/` | Pure types and balance/settlement maths (unit-tested) |
+| `AuthProvider.tsx`, `AuthScreens.tsx` | Auth context and screens |
+| `firebase.ts` | Firebase init, auth helpers, account data deletion |
+| `*Tab.tsx`, `UserProfile.tsx` | Screens |
+| `pdfExport_clean.ts`, `src/native/PdfSaver.ts` | PDF generation and the native save bridge |
+| `src/native/FloatingBubble.ts`, `useBubbleSettings.ts` | Floating bubble bridge (feature disabled) |
+| `android/app/src/main/java/com/billbuddy/app/` | Kotlin native modules (PdfSaver, FloatingBubble) |
+| `functions/` | Firebase Cloud Function: deletes user data when an Auth user is deleted |
+| `docs/` | Privacy policy and account-deletion pages |
 
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
+### Firestore data model
+- `users/{uid}`: profile (friends, categories)
+- `users/{uid}/sessions/{sessionId}`: expense sessions (each with its own friends)
+- `expenses/{id}`: expenses, keyed by `userId` and `sessionId`
 
-To start the Metro dev server, run the following command from the root of your React Native project:
+Older accounts may still have legacy data in `users/{uid}/expenses`, `users/{uid}/trips/*/expenses` and top-level `sessions`. The app no longer reads these; account deletion still cleans them up.
 
-```sh
-# Using npm
-npm start
-
-# OR using Yarn
-yarn start
-```
-
-## Step 2: Build and run your app
-
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
-
-### Android
-
-```sh
-# Using npm
-npm run android
-
-# OR using Yarn
-yarn android
-```
-
-### iOS
-
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
-
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
-
-```sh
-bundle install
-```
-
-Then, and every time you update your native dependencies, run:
+## Setup
+Requirements: Node 18+, JDK 17, Android SDK (see the [React Native environment guide](https://reactnative.dev/docs/set-up-your-environment)).
 
 ```sh
-bundle exec pod install
+npm install
 ```
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+Secret files are **not** in git. Put them in place before building:
 
+1. `android/app/google-services.json`: download it from the Firebase console.
+2. `android/gradle.properties`: copy it from `android/gradle.properties.example` and fill in the release signing values.
+3. `android/app/key`: the upload keystore (release builds only).
+
+## Run
 ```sh
-# Using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
+npm start          # Metro
+npm run android    # build and install a debug build
 ```
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+Release bundle:
+```sh
+cd android && ./gradlew bundleRelease
+```
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+## Test and lint
+```sh
+npm test
+npm run lint
+npx tsc --noEmit
+```
+Native modules and Firebase are mocked in `jest.setup.js`.
 
-## Step 3: Modify your app
+## Cloud Functions
+```sh
+npm --prefix functions install
+firebase deploy --only functions
+```
 
-Now that you have successfully run the app, let's make changes!
-
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
-
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+## Floating bubble
+The quick-add overlay is implemented but switched off. To turn it on:
+1. Uncomment the bubble permissions and `<service>` in `android/app/src/main/AndroidManifest.xml`.
+2. Uncomment the toggle in `UserProfile.tsx`.
+3. In Play Console, complete the special-use foreground service and overlay declarations.

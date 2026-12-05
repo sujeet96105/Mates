@@ -14,13 +14,12 @@ AppRegistry.registerComponent(appName, () => App);
 if (Text.defaultProps == null) Text.defaultProps = {};
 if (TextInput.defaultProps == null) TextInput.defaultProps = {};
 
-// Disable dynamic type scaling to keep layouts stable
-Text.defaultProps.allowFontScaling = false;
-TextInput.defaultProps.allowFontScaling = false;
-
-// Cap system-driven font magnification
-Text.defaultProps.maxFontSizeMultiplier = 1;
-TextInput.defaultProps.maxFontSizeMultiplier = 1;
+// Respect the user's system font size (accessibility), but cap magnification
+// so dense layouts (tables, tab bar, amounts) stay usable.
+Text.defaultProps.allowFontScaling = true;
+TextInput.defaultProps.allowFontScaling = true;
+Text.defaultProps.maxFontSizeMultiplier = 1.3;
+TextInput.defaultProps.maxFontSizeMultiplier = 1.3;
 
 // Use system fonts that are available on all devices
 Text.defaultProps.style = [

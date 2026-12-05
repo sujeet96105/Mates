@@ -72,3 +72,8 @@ ios/fastlane/test_output
 # Firebase
 google-services.json
 GoogleService-Info.plist
+
+# Release signing (never commit)
+android/gradle.properties
+android/app/key
+*.jks
