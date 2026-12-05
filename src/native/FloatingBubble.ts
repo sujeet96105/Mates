@@ -1,67 +1,102 @@
 import { NativeModules, Platform } from 'react-native';
 
 /**
- * FloatingBubble — thin TypeScript wrapper around the native Android module.
+ * FloatingBubble: thin TypeScript wrapper around the native Android module
+ * (android/app/src/main/java/com/billbuddy/app/bubble/FloatingBubbleModule.kt).
  *
- * On non-Android platforms all methods are no-ops / return safe defaults.
+ * On non-Android platforms (or if the module is missing) every method is a safe no-op.
  */
-const { FloatingBubble: _native } = NativeModules;
+const native: any = Platform.OS === 'android' ? NativeModules.FloatingBubble : undefined;
+
+/** Events emitted by the native side through DeviceEventEmitter. */
+export const BubbleEvents = {
+  /** Feature turned off from the notification ("Turn off"). */
+  DISABLED: 'ON_BUBBLE_DISABLED',
+} as const;
 
 const FloatingBubble = {
-  /**
-   * Start the floating bubble overlay service.
-   * Only call this after confirming canDrawOverlays() === true.
-   */
+  /** True when the native module is available (Android build with the bubble package registered). */
+  isSupported(): boolean {
+    return !!native;
+  },
+
+  /** Start (or re-show) the floating bubble service. Call only after canDrawOverlays() is true. */
   startBubble(): void {
-    if (Platform.OS === 'android' && _native) {
-      _native.startBubble();
-    }
+    native?.startBubble();
   },
 
-  /**
-   * Stop the floating bubble overlay service.
-   */
+  /** Stop the floating bubble service. */
   stopBubble(): void {
-    if (Platform.OS === 'android' && _native) {
-      _native.stopBubble();
-    }
+    native?.stopBubble();
   },
 
-  /**
-   * Resolves to true if the SYSTEM_ALERT_WINDOW overlay permission is granted.
-   */
+  /** True if the "Display over other apps" (SYSTEM_ALERT_WINDOW) permission is granted. */
   async canDrawOverlays(): Promise<boolean> {
-    if (Platform.OS !== 'android' || !_native) return false;
+    if (!native) return false;
     try {
-      return await _native.canDrawOverlays();
+      return await native.canDrawOverlays();
     } catch {
       return false;
     }
   },
 
-  /**
-   * Push authenticated user context into SharedPreferences so the Kotlin
-   * service knows which Firestore document to write expenses to and who can split.
-   *
-   * @param userId        Firebase Auth UID
-   * @param displayName   Human-readable name shown in the "Paid by" field
-   * @param sessionId     Currently active expense session ID
-   * @param categories    Comma-separated list of category names
-   * @param friends       Comma-separated list of friend names
-   */
-  saveUserInfo(userId: string, displayName: string, sessionId: string, categories: string, friends: string): void {
-    if (Platform.OS === 'android' && _native) {
-      _native.saveUserInfo(userId, displayName, sessionId, categories, friends);
+  /** Opens the system "Display over other apps" screen for this app. */
+  async requestOverlayPermission(): Promise<void> {
+    if (!native) return;
+    try {
+      await native.requestOverlayPermission();
+    } catch {
+      // ignore: caller re-checks canDrawOverlays() when the app becomes active again
     }
   },
 
-  /**
-   * Callback to notify native bubble whether the expense save in Firebase JS was successful.
-   */
-  onExpenseSaveResult(success: boolean, errorMsg: string | null): void {
-    if (Platform.OS === 'android' && _native) {
-      _native.onExpenseSaveResult(success, errorMsg);
+  /** Persisted on/off state (native SharedPreferences, also read by the boot receiver). */
+  async isEnabled(): Promise<boolean> {
+    if (!native) return false;
+    try {
+      return await native.isBubbleEnabled();
+    } catch {
+      return false;
     }
+  },
+
+  setEnabled(enabled: boolean): void {
+    native?.setBubbleEnabled(enabled);
+  },
+
+  /**
+   * Push signed-in user context into SharedPreferences so the quick-add form can show the
+   * current session's people and categories. Lists are passed as JSON (names may contain commas).
+   */
+  saveUserInfo(userId: string, displayName: string, sessionId: string, categories: string[], friends: string[]): void {
+    native?.saveUserInfo(userId, displayName, sessionId, JSON.stringify(categories), JSON.stringify(friends));
+  },
+
+  /** Remove user context (on sign-out) so the bubble cannot save to a previous account. */
+  clearUserInfo(): void {
+    native?.clearUserInfo();
+  },
+
+  /** Report the result of saving a queued bubble expense. `message` is shown in the bubble's form. */
+  reportQueuedResult(queueId: string, success: boolean, message: string | null): void {
+    native?.reportQueuedResult(queueId, success, message);
+  },
+
+  /** Expenses the bubble queued while the app was not running (JSON objects with a `queueId`). */
+  async getPendingExpenses(): Promise<Array<Record<string, unknown> & { queueId: string }>> {
+    if (!native) return [];
+    try {
+      const raw: string = await native.getPendingExpenses();
+      const parsed = JSON.parse(raw || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /** Remove queued expenses that were saved successfully. */
+  removePendingExpenses(queueIds: string[]): void {
+    if (queueIds.length > 0) native?.removePendingExpenses(JSON.stringify(queueIds));
   },
 };
 

@@ -15,7 +15,7 @@ import { useTheme } from './useTheme';
 import NativeAdCard from './components/ads/NativeAdCard';
 import { ANDROID_NATIVE_AD_UNIT_ID_PROFILE, IOS_NATIVE_AD_UNIT_ID_PROFILE } from './adConfig';
 import { useAppMessage } from './AppMessage';
-// import { useBubbleSettings } from './useBubbleSettings';
+import { useBubbleSettings } from './BubbleProvider';
 
 const UserProfile: React.FC = () => {
   const { user, updateProfile, error, deleteAccount, isLoading } = useAuth() as any;
@@ -24,12 +24,13 @@ const UserProfile: React.FC = () => {
   const [displayName, setDisplayName] = useState(user?.displayName || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Floating bubble toggle (temporarily disabled for release)
-  // const {
-  //   bubbleEnabled,
-  //   onToggle: onBubbleToggle,
-  //   isLoading: bubbleLoading,
-  // } = useBubbleSettings();
+  // Floating quick-add bubble (Android only)
+  const {
+    isSupported: bubbleSupported,
+    bubbleEnabled,
+    onToggle: onBubbleToggle,
+    isLoading: bubbleLoading,
+  } = useBubbleSettings();
 
   const handleUpdateProfile = async () => {
     if (!displayName.trim()) {
@@ -98,8 +99,8 @@ const UserProfile: React.FC = () => {
         )}
       </TouchableOpacity>
 
-      {/* Features Section (temporarily disabled for release) */}
-      {/*
+      {/* Features Section */}
+      {bubbleSupported && (<>
       <Text style={[stylesBase.sectionHeader, { color: colors.textTertiary }]}>Features</Text>
 
       <View style={[stylesBase.settingCard, { backgroundColor: colors.card, borderColor: colors.borderLight }]}>
@@ -107,10 +108,8 @@ const UserProfile: React.FC = () => {
           <View style={stylesBase.settingTextBlock}>
             <Text style={[stylesBase.settingTitle, { color: colors.text }]}>💬  Floating Quick-Add Bubble</Text>
             <Text style={[stylesBase.settingDescription, { color: colors.textSecondary }]}>
-              Add expenses instantly without opening the app.
-              {Platform.OS === 'android'
-                ? '\nRequires "Display over other apps" permission.'
-                : ''}
+              Add expenses instantly without opening the app.{'\n'}
+              Needs the "Display over other apps" permission. Drag the bubble to the bottom to hide it for now.
             </Text>
           </View>
           {bubbleLoading ? (
@@ -126,7 +125,7 @@ const UserProfile: React.FC = () => {
           )}
         </View>
       </View>
-      */}
+      </>)}
 
       {/* Native Ad Card (production unit) */}
       {(() => {

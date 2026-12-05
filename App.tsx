@@ -31,6 +31,7 @@ import notifee, { EventType } from '@notifee/react-native';
 import Share from 'react-native-share';
 import { AppMessageProvider, useAppMessage } from './AppMessage';
 import ErrorBoundary from './ErrorBoundary';
+import { BubbleProvider } from './BubbleProvider';
 import { createAppStyles } from './App.styles';
 import LogoutSvg from './components/icons/LogoutSvg';
 // Custom Logout SVG icon using provided path data
@@ -71,9 +72,11 @@ export default function App() {
                   <AuthProvider>
                     <ErrorBoundary>
                       <AppStateProvider>
-                        <ErrorBoundary>
-                          <AppWithAuth />
-                        </ErrorBoundary>
+                        <BubbleProvider>
+                          <ErrorBoundary>
+                            <AppWithAuth />
+                          </ErrorBoundary>
+                        </BubbleProvider>
                       </AppStateProvider>
                     </ErrorBoundary>
                   </AuthProvider>

@@ -72,6 +72,10 @@ const ExpenseListItem = memo(({ item, styles, onRemoveExpense }: ExpenseListItem
       <TouchableOpacity
         style={styles.deleteButton}
         onPress={() => item.id && onRemoveExpense(item.id)}
+        activeOpacity={0.6}
+        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+        accessibilityRole="button"
+        accessibilityLabel={`Delete expense ${item.description}`}
       >
         <Text style={styles.deleteButtonText}>Delete</Text>
       </TouchableOpacity>
@@ -353,15 +357,38 @@ const ExpensesTab: React.FC<ExpensesTabProps> = ({ tabScrollSimultaneousRef }) =
     expenseAmount: { fontSize: 18, fontWeight: '700', color: colors.success },
     expenseDetails: { fontSize: 14, color: colors.textSecondary, marginBottom: 4, fontWeight: '500' },
     expenseDate: { fontSize: 12, color: colors.textTertiary, marginBottom: 8 },
-    deleteButton: { alignSelf: 'flex-start', paddingVertical: 8, paddingHorizontal: 12, marginTop: 8, backgroundColor: colors.errorLight, borderRadius: 8 },
-    deleteButtonText: { color: colors.error, fontSize: 14, fontWeight: '600' },
+    // Soft red tint + outline: readable in light and dark mode (solid light-red fill had poor contrast).
+    deleteButton: {
+      alignSelf: 'flex-end',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      justifyContent: 'center',
+      paddingVertical: 7,
+      paddingHorizontal: 14,
+      marginTop: 8,
+      backgroundColor: `${colors.error}${isDarkMode ? '26' : '14'}`,
+      borderWidth: 1,
+      borderColor: `${colors.error}${isDarkMode ? '73' : '59'}`,
+      borderRadius: 999,
+    },
+    deleteButtonText: {
+      color: colors.error,
+      fontSize: 13,
+      lineHeight: 16,
+      fontWeight: '700',
+      letterSpacing: 0.2,
+      // Android adds extra top font padding, which pushes the label down inside the pill.
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
     emptyMessage: { textAlign: 'center', padding: 24, color: colors.textSecondary, fontSize: 16, fontWeight: '500' },
     actionsRow: { marginTop: 8, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
     exportButton: { flex: 1, backgroundColor: colors.primary, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', flexDirection: 'row', marginBottom: 24 },
     exportButtonText: { color: 'white', fontWeight: '600', fontSize: 14 },
     clearButton: { flex: 1, backgroundColor: colors.error, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 20, alignItems: 'center', flexDirection: 'row', marginBottom: 24 },
     clearButtonText: { color: 'white', fontWeight: '600', fontSize: 14 },
-  }), [colors]);
+  }), [colors, isDarkMode]);
 
   const [isExporting, setIsExporting] = useState(false);
   const [isClearing, setIsClearing] = useState(false);

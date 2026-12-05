@@ -22,6 +22,7 @@ import { DEFAULT_CATEGORIES } from './src/domain/types';
 import type { Expense, ExpenseSession, SettlementItem, SummaryData } from './src/domain/types';
 import { computeBalances, computeSettlements, dedupeExpenses, toPaise } from './src/domain/balances';
 import { isDateInRange, monthsAgoKey, toLocalDateKey, todayKey } from './src/domain/dates';
+import { buildExpense, saveExpense } from './src/data/expenseRepository';
 
 // Context value type
 interface AppStateContextType {
@@ -464,32 +465,18 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [categories, categoryFilter, dateRange.end, dateRange.start, expenses]);
 
   const handleAddExpense = useCallback(async () => {
-    if (isAddingExpense) return;
+    if (isAddingExpense || !user) return;
 
-    if (!newExpense.description || newExpense.amount <= 0 || !newExpense.paidBy || !user) {
-      showMessage({
-        title: 'Missing information',
-        message: 'Please fill in all required expense fields.',
-        variant: 'warning',
-      });
+    // Validate up front (same rules the floating bubble uses) so the user gets a specific message.
+    const precheck = buildExpense(
+      { ...newExpense, date: undefined, time: undefined },
+      { friends, userId: user.uid, sessionId: activeSessionId || 'pending' },
+    );
+    if (!precheck.ok) {
+      showMessage({ title: 'Missing information', message: precheck.error, variant: 'warning' });
       return;
     }
 
-    // Default: split with everyone except the payer when nothing is selected.
-    // This matches the summaryData fallback logic so balances are always consistent.
-    const effectiveSplitWith = Array.isArray(newExpense.splitWith) && newExpense.splitWith.length > 0
-      ? newExpense.splitWith
-      : friends.filter(f => f !== newExpense.paidBy);
-
-    if (effectiveSplitWith.length === 0 && friends.length <= 1) {
-      showMessage({
-        title: 'Add friends first',
-        message: 'Add at least one other person to split with.',
-        variant: 'warning',
-      });
-      return;
-    }
-    
     setIsAddingExpense(true);
     try {
       // Ensure we have a valid sessionId
@@ -513,25 +500,21 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         });
         return;
       }
-      // Create a new expense document in Firestore
-      const expensesCollectionRef = collection(db!, 'expenses');
-      const newExpenseRef = doc(expensesCollectionRef);
-      
-      const expenseToAdd: Expense = {
-        ...newExpense,
-        splitWith: effectiveSplitWith,
-        id: Date.now(), // Keep numeric ID for local operations
-        userId: user.uid,
-        sessionId: sid,
-        date: todayKey(),
-        time: new Date().toLocaleTimeString(),
-        firestoreId: newExpenseRef.id, // Store Firestore document ID
-        createdAt: Date.now()
-      };
-      
-      // Save to Firestore (the real-time onSnapshot listener automatically updates `expenses` without duplication)
-      await setDoc(newExpenseRef, expenseToAdd);
-      
+
+      const built = buildExpense(
+        { ...newExpense, date: undefined, time: undefined },
+        { friends, userId: user.uid, sessionId: sid },
+      );
+      if (!built.ok) {
+        showMessage({ title: 'Missing information', message: built.error, variant: 'warning' });
+        return;
+      }
+      // The realtime onSnapshot listener adds it to `expenses` (no local duplicate needed).
+      const { pendingSync } = await saveExpense(db!, built.expense);
+      if (pendingSync) {
+        showMessage({ title: 'Saved offline', message: 'This expense will sync when you are back online.', variant: 'info' });
+      }
+
       // Reset form
       setNewExpense({ description: '', amount: 0, paidBy: '', splitWith: [], date: todayKey(), time: new Date().toLocaleTimeString(), category: 'Groceries' });
     } catch (error) {

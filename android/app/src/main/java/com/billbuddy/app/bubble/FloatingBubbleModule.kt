@@ -2,53 +2,51 @@ package com.billbuddy.app.bubble
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
-import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
-import com.facebook.react.bridge.WritableMap
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import org.json.JSONArray
 
 /**
  * FloatingBubbleModule
  *
- * React Native bridge module exposing bubble control and bidirectional
- * expense-saving bridge between the Kotlin FloatingBubbleService and
- * the authenticated Firebase JS SDK.
+ * React Native bridge for the floating quick-add bubble:
+ *  - start/stop the overlay service, check and request the overlay permission
+ *  - persist the on/off flag natively (read by BootReceiver after a reboot)
+ *  - expose the queue of bubble expenses to JS and receive per-expense save results
  */
 class FloatingBubbleModule(
     private val reactCtx: ReactApplicationContext
-) : ReactContextBaseJavaModule(reactCtx), LifecycleEventListener {
+) : ReactContextBaseJavaModule(reactCtx) {
 
     companion object {
         @Volatile
         var instance: FloatingBubbleModule? = null
-        private var saveResultCallback: ((Boolean, String?) -> Unit)? = null
+            private set
+
     }
 
     init {
         instance = this
-        reactCtx.addLifecycleEventListener(this)
     }
 
     override fun getName(): String = "FloatingBubble"
 
-    // ── Public RN methods ─────────────────────────────────────────────────
+    override fun invalidate() {
+        if (instance === this) instance = null
+        super.invalidate()
+    }
+
+    // ── Service control ───────────────────────────────────────────────────
 
     @ReactMethod
     fun startBubble() {
-        val ctx = reactCtx.applicationContext
-        val intent = Intent(ctx, FloatingBubbleService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startForegroundService(intent)
-        } else {
-            ctx.startService(intent)
-        }
+        FloatingBubbleService.start(reactCtx.applicationContext, FloatingBubbleService.ACTION_START)
     }
 
     @ReactMethod
@@ -57,99 +55,119 @@ class FloatingBubbleModule(
         ctx.stopService(Intent(ctx, FloatingBubbleService::class.java))
     }
 
+    // ── Permission ────────────────────────────────────────────────────────
+
     @ReactMethod
     fun canDrawOverlays(promise: Promise) {
+        promise.resolve(BubblePrefs.canDrawOverlays(reactCtx))
+    }
+
+    /** Opens Settings > "Display over other apps" for this package. */
+    @ReactMethod
+    fun requestOverlayPermission(promise: Promise) {
         try {
-            val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                Settings.canDrawOverlays(reactCtx)
-            } else {
-                true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${reactCtx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                val activity = reactCtx.currentActivity
+                if (activity != null) activity.startActivity(intent) else reactCtx.startActivity(intent)
             }
-            promise.resolve(granted)
+            promise.resolve(true)
         } catch (e: Exception) {
-            promise.reject("ERROR", e.message, e)
+            // Some OEM builds lack the per-app screen; fall back to the app details page.
+            try {
+                val fallback = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${reactCtx.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                reactCtx.startActivity(fallback)
+                promise.resolve(true)
+            } catch (e2: Exception) {
+                promise.reject("OVERLAY_SETTINGS", e2.message, e2)
+            }
         }
+    }
+
+    // ── Persisted state ───────────────────────────────────────────────────
+
+    @ReactMethod
+    fun isBubbleEnabled(promise: Promise) {
+        promise.resolve(BubblePrefs.isEnabled(reactCtx))
     }
 
     @ReactMethod
-    fun saveUserInfo(userId: String, displayName: String, sessionId: String, categories: String, friends: String) {
-        val prefs = reactCtx.getSharedPreferences(
-            FloatingBubbleService.PREFS_NAME,
-            Context.MODE_PRIVATE
-        )
-        prefs.edit().apply {
-            putString(FloatingBubbleService.KEY_USER_ID,      userId)
-            putString(FloatingBubbleService.KEY_USER_DISPLAY, displayName)
-            putString(FloatingBubbleService.KEY_SESSION_ID,   sessionId)
-            putString(FloatingBubbleService.KEY_CATEGORIES,   categories)
-            putString(FloatingBubbleService.KEY_FRIENDS,      friends)
-        }.apply()
+    fun setBubbleEnabled(enabled: Boolean) {
+        BubblePrefs.setEnabled(reactCtx, enabled)
     }
 
-    /**
-     * Called from JS once the expense is saved to Firestore via Firebase JS SDK.
-     */
+    /** categoriesJson / friendsJson are JSON string arrays (names may contain commas). */
     @ReactMethod
-    fun onExpenseSaveResult(success: Boolean, errorMsg: String?) {
-        Handler(Looper.getMainLooper()).post {
-            saveResultCallback?.invoke(success, errorMsg)
-            saveResultCallback = null
-        }
+    fun saveUserInfo(userId: String, displayName: String, sessionId: String, categoriesJson: String, friendsJson: String) {
+        BubblePrefs.prefs(reactCtx).edit()
+            .putString(BubblePrefs.KEY_USER_ID, userId)
+            .putString(BubblePrefs.KEY_USER_DISPLAY, displayName)
+            .putString(BubblePrefs.KEY_SESSION_ID, sessionId)
+            .putString(BubblePrefs.KEY_CATEGORIES, categoriesJson)
+            .putString(BubblePrefs.KEY_FRIENDS, friendsJson)
+            .apply()
     }
 
-    // ── Kotlin-to-JS Event Dispatcher ─────────────────────────────────────
-
-    fun sendQuickAddExpenseEvent(params: WritableMap, callback: (Boolean, String?) -> Unit) {
-        saveResultCallback = callback
-
-        // Set a 5s timeout in case JS fails to respond
-        val timeoutHandler = Handler(Looper.getMainLooper())
-        val timeoutRunnable = Runnable {
-            if (saveResultCallback != null) {
-                saveResultCallback?.invoke(false, "Save timeout. Please open app.")
-                saveResultCallback = null
-            }
-        }
-        timeoutHandler.postDelayed(timeoutRunnable, 6000)
-
-        try {
-            if (reactCtx.hasActiveReactInstance()) {
-                reactCtx
-                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit("ON_QUICK_ADD_EXPENSE", params)
-            } else {
-                timeoutHandler.removeCallbacks(timeoutRunnable)
-                callback(false, "App session inactive. Please open app.")
-                saveResultCallback = null
-            }
-        } catch (e: Exception) {
-            timeoutHandler.removeCallbacks(timeoutRunnable)
-            callback(false, e.message ?: "Failed to reach app")
-            saveResultCallback = null
-        }
+    @ReactMethod
+    fun clearUserInfo() {
+        BubblePrefs.prefs(reactCtx).edit()
+            .remove(BubblePrefs.KEY_USER_ID)
+            .remove(BubblePrefs.KEY_USER_DISPLAY)
+            .remove(BubblePrefs.KEY_SESSION_ID)
+            .remove(BubblePrefs.KEY_CATEGORIES)
+            .remove(BubblePrefs.KEY_FRIENDS)
+            .apply()
     }
 
-    fun notifyBubbleDismissed() {
+    // ── Offline queue ─────────────────────────────────────────────────────
+
+    @ReactMethod
+    fun getPendingExpenses(promise: Promise) {
+        promise.resolve(BubblePrefs.pendingJson(reactCtx))
+    }
+
+    @ReactMethod
+    fun removePendingExpenses(queueIdsJson: String) {
+        val ids = mutableSetOf<String>()
         try {
-            if (reactCtx.hasActiveReactInstance()) {
-                reactCtx
-                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit("ON_BUBBLE_DISMISSED", null)
-            }
+            val arr = JSONArray(queueIdsJson)
+            for (i in 0 until arr.length()) ids.add(arr.getString(i))
+        } catch (_: Exception) { return }
+        BubblePrefs.removePending(reactCtx, ids)
+    }
+
+    // ── Save results ──────────────────────────────────────────────────────
+
+    /** Called from JS (syncBubbleQueue) after trying to save a queued expense. */
+    @ReactMethod
+    fun reportQueuedResult(queueId: String, success: Boolean, message: String?) {
+        BubbleSaveResults.deliver(queueId, success, message)
+    }
+
+    /** True when JS is running and can receive events. */
+    fun isJsReady(): Boolean = try {
+        reactCtx.hasActiveReactInstance()
+    } catch (_: Exception) {
+        false
+    }
+
+    /** Feature switched off from the notification; keeps the Settings toggle in sync. */
+    fun notifyBubbleDisabled() {
+        if (!isJsReady()) return
+        try {
+            reactCtx
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit("ON_BUBBLE_DISABLED", null)
         } catch (_: Exception) {}
     }
 
-    fun notifyExpenseSaved() {
-        try {
-            if (reactCtx.hasActiveReactInstance()) {
-                reactCtx
-                    .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-                    .emit("ON_EXPENSE_SAVED_FROM_BUBBLE", null)
-            }
-        } catch (_: Exception) {}
-    }
-
-    override fun onHostResume()  { /* no-op */ }
-    override fun onHostPause()   { /* no-op */ }
-    override fun onHostDestroy() { /* keep service alive on back/background */ }
+    // Required for NativeEventEmitter on the JS side (no-ops; events go through DeviceEventEmitter).
+    @ReactMethod fun addListener(eventName: String) {}
+    @ReactMethod fun removeListeners(count: Int) {}
 }
