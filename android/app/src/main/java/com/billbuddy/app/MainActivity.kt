@@ -1,8 +1,12 @@
 package com.billbuddy.app
 
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewGroup
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.facebook.react.ReactActivity
@@ -15,12 +19,26 @@ class MainActivity : ReactActivity() {
   /**
    * Edge-to-edge (mandatory when targeting Android 15+). The React Native layer handles the
    * system bar insets itself through react-native-safe-area-context (top: SafeAreaView in
-   * App.tsx, bottom: padding under the banner ad). Do NOT also pad the native root view: that
+   * src/app/App.tsx, bottom: padding under the tabs). Do NOT also pad the native root view: that
    * doubled the insets and, on Android 15/16 where navigationBarColor is ignored, left a strip
    * of the window background under the banner ad.
    */
   override fun onCreate(savedInstanceState: Bundle?) {
+    val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
+
+    // Keep the logo until React Native has drawn something, so no blank screen shows in between.
+    // The time limit makes sure a start-up error is never hidden behind it.
+    val giveUpAt = SystemClock.uptimeMillis() + 8000
+    splash.setKeepOnScreenCondition {
+      val react = findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? ViewGroup
+      (react == null || react.childCount == 0) && SystemClock.uptimeMillis() < giveUpAt
+    }
+    // Fade out slowly: React Native needs a moment to load the same logo underneath.
+    splash.setOnExitAnimationListener { screen ->
+      screen.view.animate().alpha(0f).setStartDelay(350).setDuration(200)
+          .withEndAction { screen.remove() }.start()
+    }
 
     WindowCompat.setDecorFitsSystemWindows(window, false)
     applySystemBarAppearance()
@@ -36,13 +54,15 @@ class MainActivity : ReactActivity() {
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
 
-    val navigationColor = ContextCompat.getColor(this, R.color.nav_bar_color)
+    // Before Android 8 the navigation buttons are always white, so the bar must stay dark.
+    val navigationColor = ContextCompat.getColor(this,
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) R.color.splash_background else R.color.nav_bar_color)
     window.navigationBarColor = navigationColor
 
     WindowCompat.getInsetsController(window, window.decorView)?.apply {
       isAppearanceLightStatusBars = !isDarkMode
       isAppearanceLightNavigationBars = !isDarkMode
-      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_BARS_BY_SWIPE
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
     }
   }
 

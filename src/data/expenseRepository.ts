@@ -27,10 +27,11 @@ const cleanName = (v: unknown): string => (typeof v === 'string' ? v.trim() : ''
  * - amount is rounded to 2 decimals (paise)
  * - empty splitWith means "everyone except the payer"
  * - names are trimmed and de-duplicated
+ * - in a group owned by someone else (`ownerId`), it is filed under the owner so everyone sees it
  */
 export function buildExpense(
   input: NewExpenseInput,
-  ctx: { friends: string[]; userId: string; sessionId: string; now?: Date },
+  ctx: { friends: string[]; userId: string; sessionId: string; now?: Date; ownerId?: string },
 ): BuildResult {
   const description = cleanName(input.description);
   if (!description) return { ok: false, error: 'Please enter a description.' };
@@ -66,7 +67,8 @@ export function buildExpense(
       category,
       date,
       time,
-      userId: ctx.userId,
+      userId: ctx.ownerId ?? ctx.userId,
+      ...(ctx.ownerId && ctx.ownerId !== ctx.userId ? { createdBy: ctx.userId } : null),
       sessionId: ctx.sessionId,
       id: createdAt,
       createdAt,

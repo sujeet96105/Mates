@@ -1,5 +1,6 @@
 package com.billbuddy.app.bubble
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.Notification
@@ -33,6 +34,7 @@ import android.view.WindowInsets
 import android.widget.ScrollView
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -52,9 +54,9 @@ import kotlin.math.min
  * FloatingBubbleService
  *
  * Lightweight foreground service that shows a draggable chat-head style bubble
- * (TYPE_APPLICATION_OVERLAY, 56dp window, so touches outside it reach the app underneath).
+ * (TYPE_APPLICATION_OVERLAY, 60dp window, so touches outside it reach the app underneath).
  *
- *  - Drag to move; on release it snaps to the nearest screen edge.
+ *  - Drag to move; on release it glides to the nearest screen edge and stays there next time.
  *  - Fades to 40% after 3s idle; full opacity on touch.
  *  - Drag onto the bottom zone to hide it temporarily (feature stays ON). It comes back from
  *    the notification's "Show" action or the next time Bill Buddy is opened.
@@ -78,6 +80,7 @@ class FloatingBubbleService : Service() {
         /** The app theme changed: restyle the bubble. */
         const val ACTION_THEME = "com.billbuddy.app.bubble.THEME"
 
+        private const val SNAP_MS = 180L
         private const val FADE_DELAY_MS = 3_000L
         private const val SAVE_RESULT_TIMEOUT_MS = 20_000L
         private const val RESTART_DELAY_MS = 1_000L
@@ -116,7 +119,6 @@ class FloatingBubbleService : Service() {
     private lateinit var windowManager: WindowManager
     private var bubbleView: View? = null
     private var quickAddView: View? = null
-    private var backdropView: View? = null
     private var dismissView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
 
@@ -134,10 +136,24 @@ class FloatingBubbleService : Service() {
     private var initialTouchX = 0f
     private var initialTouchY = 0f
     private var isDragging = false
+    private var touchSlop = 0
+    private var edgeMargin = 0
+
+    /** Touch events arrive faster than the screen refreshes; the window moves once per frame. */
+    private var movePending = false
+    private val moveRunnable = Runnable {
+        movePending = false
+        val params = bubbleParams ?: return@Runnable
+        if (!isDragging) return@Runnable
+        safeUpdate(bubbleView, params)
+        setDismissHot(isOverDismissZone(params))
+    }
+    private var snapAnimator: ValueAnimator? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val fadeRunnable = Runnable {
-        bubbleView?.animate()?.alpha(0.4f)?.setDuration(400)?.start()
+        // One layer while fading, so the logo, shadow and badge are not redrawn on every frame.
+        bubbleView?.animate()?.alpha(0.4f)?.setDuration(400)?.withLayer()?.start()
     }
 
     // ── Form state ────────────────────────────────────────────────────────
@@ -160,6 +176,8 @@ class FloatingBubbleService : Service() {
         isRunning = true
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         bubbleSize = dpToPx(60)
+        touchSlop = dpToPx(6)
+        edgeMargin = dpToPx(8)
         updateScreenSize()
         createNotificationChannel()
         // Must be called promptly after startForegroundService().
@@ -194,7 +212,11 @@ class FloatingBubbleService : Service() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         updateScreenSize()
-        bubbleParams?.let { if (bubbleView?.isAttachedToWindow == true) snapToEdge(it) }
+        bubbleParams?.let { if (bubbleView?.isAttachedToWindow == true) restorePosition(it) }
+        // The open form keeps its width from when it was opened: fit it to the turned screen.
+        (quickAddView as? ViewGroup)?.getChildAt(0)?.let { sheet ->
+            sheet.layoutParams = sheet.layoutParams.apply { width = min(screenWidth, dpToPx(560)) }
+        }
     }
 
     /**
@@ -233,6 +255,7 @@ class FloatingBubbleService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        snapAnimator?.cancel()
         handler.removeCallbacksAndMessages(null)
         removeAllViews()
         super.onDestroy()
@@ -243,9 +266,11 @@ class FloatingBubbleService : Service() {
     // ─────────────────────────────────────────────────────────────────────
 
     private fun showBubble() {
+        val wasHidden = hiddenTemporarily
         hiddenTemporarily = false
         if (bubbleView == null) addBubble()
-        updateNotification()
+        // Called every time the app is opened; the text only changes after "Hide".
+        if (wasHidden) updateNotification()
     }
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
@@ -259,10 +284,10 @@ class FloatingBubbleService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenWidth - bubbleSize - dpToPx(8)
-            y = screenHeight / 3
         }
+        placeAtSavedPosition(params)
         params.windowAnimations = 0
+        coverCutout(params)
         try {
             windowManager.addView(view, params)
         } catch (e: Exception) {
@@ -279,14 +304,11 @@ class FloatingBubbleService : Service() {
         scheduleFade()
     }
 
-    /** Gradient circle with a ₹ glyph and a small + badge, in the user's Bill Buddy theme colours. */
+    /** The app logo in a white ring, with a + badge in the user's Bill Buddy theme colour. */
     private fun applyBubbleTheme() {
         val view = bubbleView ?: return
         val p = BubbleTheme.load(this)
-        view.findViewById<TextView>(R.id.bubbleCircle)?.apply {
-            background = p.gradientOval(dpToPx(2), p.withAlpha(Color.WHITE, 0xCC))
-            setTextColor(p.onPrimary)
-        }
+        view.findViewById<ImageView>(R.id.bubbleCircle)?.background = p.oval(Color.WHITE)
         view.findViewById<TextView>(R.id.bubbleBadge)?.apply {
             background = p.oval(Color.WHITE, dpToPx(1), p.withAlpha(p.primary, 0x55))
             setTextColor(p.primary)
@@ -299,33 +321,37 @@ class FloatingBubbleService : Service() {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                snapAnimator?.cancel()
                 isDragging = false
                 initialX = params.x
                 initialY = params.y
                 initialTouchX = event.rawX
                 initialTouchY = event.rawY
                 handler.removeCallbacks(fadeRunnable)
-                v.animate().alpha(1f).setDuration(150).start()
+                v.animate().alpha(1f).setDuration(150).withLayer().start()
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
                 val dx = (event.rawX - initialTouchX).toInt()
                 val dy = (event.rawY - initialTouchY).toInt()
-                if (!isDragging && (abs(dx) > dpToPx(6) || abs(dy) > dpToPx(6))) {
+                if (!isDragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     isDragging = true
                     showDismissZone()
                 }
                 if (isDragging) {
                     params.x = (initialX + dx).coerceIn(0, max(0, screenWidth - bubbleSize))
-                    params.y = (initialY + dy).coerceIn(dpToPx(8), max(dpToPx(8), screenHeight - bubbleSize - dpToPx(8)))
-                    safeUpdate(bubbleView, params)
-                    setDismissHot(isOverDismissZone(params))
+                    params.y = clampY(initialY + dy)
+                    if (!movePending) {
+                        movePending = true
+                        v.postOnAnimation(moveRunnable)
+                    }
                 }
                 return true
             }
 
             MotionEvent.ACTION_UP -> {
+                stopMoving(v)
                 hideDismissZone()
                 if (isDragging) {
                     if (isOverDismissZone(params)) {
@@ -342,6 +368,7 @@ class FloatingBubbleService : Service() {
             }
 
             MotionEvent.ACTION_CANCEL -> {
+                stopMoving(v)
                 hideDismissZone()
                 if (isDragging) snapToEdge(params)
                 scheduleFade()
@@ -360,11 +387,45 @@ class FloatingBubbleService : Service() {
         return dx * dx + dy * dy < dpToPx(90).toFloat().let { it * it }
     }
 
+    private fun stopMoving(v: View) {
+        v.removeCallbacks(moveRunnable)
+        movePending = false
+    }
+
+    private fun clampY(y: Int): Int = y.coerceIn(edgeMargin, max(edgeMargin, screenHeight - bubbleSize - edgeMargin))
+
+    private fun edgeX(left: Boolean): Int = if (left) edgeMargin else max(0, screenWidth - bubbleSize - edgeMargin)
+
+    /** Glides to the nearest edge and remembers the place. */
     private fun snapToEdge(params: WindowManager.LayoutParams) {
-        val targetX = if (params.x + bubbleSize / 2 < screenWidth / 2) dpToPx(8)
-                      else screenWidth - bubbleSize - dpToPx(8)
-        params.x = max(0, targetX)
-        params.y = params.y.coerceIn(dpToPx(8), max(dpToPx(8), screenHeight - bubbleSize - dpToPx(8)))
+        val left = params.x + bubbleSize / 2 < screenWidth / 2
+        params.y = clampY(params.y)
+        BubblePrefs.prefs(this).edit()
+            .putBoolean(BubblePrefs.KEY_ON_LEFT, left)
+            .putFloat(BubblePrefs.KEY_HEIGHT, params.y / max(1, screenHeight).toFloat())
+            .apply()
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, edgeX(left)).apply {
+            duration = SNAP_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                safeUpdate(bubbleView, params)
+            }
+            start()
+        }
+    }
+
+    private fun placeAtSavedPosition(params: WindowManager.LayoutParams) {
+        val prefs = BubblePrefs.prefs(this)
+        params.x = edgeX(prefs.getBoolean(BubblePrefs.KEY_ON_LEFT, false))
+        params.y = clampY((prefs.getFloat(BubblePrefs.KEY_HEIGHT, 1 / 3f) * screenHeight).toInt())
+    }
+
+    /** After a rotation the same side and relative height are used on the new screen size. */
+    private fun restorePosition(params: WindowManager.LayoutParams) {
+        snapAnimator?.cancel()
+        placeAtSavedPosition(params)
         safeUpdate(bubbleView, params)
     }
 
@@ -376,6 +437,7 @@ class FloatingBubbleService : Service() {
     private fun hideBubbleTemporarily() {
         if (hiddenTemporarily && bubbleView == null) return
         hiddenTemporarily = true
+        snapAnimator?.cancel()
         handler.removeCallbacks(fadeRunnable)
         closeQuickAddForm(showBubbleAfter = false)
         hideDismissZone()
@@ -527,7 +589,9 @@ class FloatingBubbleService : Service() {
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             else
                 WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                // On a phone held sideways the keyboard would leave no room to see the form.
+                (if (screenHeight < dpToPx(480)) WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN
+                else WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         }
         if (!safeAdd(root, params)) {
             bubbleView?.visibility = View.VISIBLE
@@ -549,16 +613,22 @@ class FloatingBubbleService : Service() {
         // People = the active session's friends (same list as the in-app form).
         val people = BubblePrefs.readList(this, BubblePrefs.KEY_FRIENDS)
         val me = BubblePrefs.prefs(this).getString(BubblePrefs.KEY_USER_DISPLAY, "")?.trim().orEmpty()
-        selectedPaidBy = people.firstOrNull { it.equals(me, ignoreCase = true) } ?: people.firstOrNull().orEmpty()
+        // With a common pool on, the pool pays by default (same as the in-app form).
+        val poolOn = people.isNotEmpty() && BubblePrefs.prefs(this).getBoolean(BubblePrefs.KEY_POOL_ENABLED, false)
+        val payers = if (poolOn) listOf(BubblePrefs.POOL_NAME) + people else people
+        selectedPaidBy = if (poolOn) BubblePrefs.POOL_NAME
+            else people.firstOrNull { it.equals(me, ignoreCase = true) } ?: people.firstOrNull().orEmpty()
         selectedSplitWith.clear()
         selectedSplitWith.addAll(people)
 
         val categories = BubblePrefs.readList(this, BubblePrefs.KEY_CATEGORIES).ifEmpty { BubblePrefs.DEFAULT_CATEGORIES }
         selectedCategory = categories.firstOrNull { it == "Groceries" } ?: categories.first()
 
-        populatePaidByChips(view.findViewById(R.id.paidByChipsContainer), people)
+        populateSingleChoice(view.findViewById(R.id.paidByChipsContainer), payers, { it },
+            { selectedPaidBy }, { selectedPaidBy = it })
         populateSplitWithChips(view.findViewById(R.id.splitWithChipsContainer), people)
-        populateCategoryChips(view.findViewById(R.id.categoryChipsContainer), categories)
+        populateSingleChoice(view.findViewById(R.id.categoryChipsContainer), categories, ::categoryLabel,
+            { selectedCategory }, { selectedCategory = it })
 
         view.findViewById<TextView>(R.id.btnCloseQuickAdd)?.setOnClickListener { closeQuickAddForm() }
         val saveButton = view.findViewById<TextView>(R.id.btnSaveExpense)
@@ -571,38 +641,42 @@ class FloatingBubbleService : Service() {
                 setSaveEnabled(saveButton, false)
             }
             people.isEmpty() -> {
-                showStatus(view, "Add friends to this session in Bill Buddy first.", isError = true)
+                showStatus(view, "Add friends to this group in Bill Buddy first.", isError = true)
                 setSaveEnabled(saveButton, false)
             }
         }
         view.findViewById<EditText>(R.id.etAmount)?.requestFocus()
     }
 
-    private fun chip(label: String, selected: Boolean, onClick: () -> Unit): TextView {
+    private fun chip(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 14f
+        includeFontPadding = false
+        gravity = Gravity.CENTER
+        minHeight = dpToPx(38)
+        setPadding(dpToPx(16), dpToPx(9), dpToPx(16), dpToPx(9))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { setMargins(0, 0, dpToPx(8), 0) }
+        setOnClickListener { onClick() }
+    }
+
+    /** Restyles a chip only when its state changed. The tag holds the state it was last drawn in. */
+    private fun setChipSelected(chip: TextView, selected: Boolean) {
+        if (chip.tag == selected) return
+        chip.tag = selected
         val p = BubbleTheme.load(this)
         val radius = dpToPx(20).toFloat()
-        return TextView(this).apply {
-            text = label
-            textSize = 14f
-            includeFontPadding = false
-            gravity = Gravity.CENTER
-            minHeight = dpToPx(38)
-            setTypeface(typeface, if (selected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            setTextColor(if (selected) p.onPrimary else p.text)
-            setPadding(dpToPx(16), dpToPx(9), dpToPx(16), dpToPx(9))
-            background = p.ripple(
-                if (selected) p.rounded(p.primary, radius)
-                else p.rounded(p.field, radius, dpToPx(1), p.border),
-                rippleOnPrimary = selected
-            )
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { setMargins(0, 0, dpToPx(8), 0) }
-            isSelected = selected
-            contentDescription = if (selected) "$label, selected" else label
-            setOnClickListener { onClick() }
-        }
+        chip.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        chip.setTextColor(if (selected) p.onPrimary else p.text)
+        chip.background = p.ripple(
+            if (selected) p.rounded(p.primary, radius)
+            else p.rounded(p.field, radius, dpToPx(1), p.border),
+            rippleOnPrimary = selected
+        )
+        chip.isSelected = selected
+        chip.contentDescription = if (selected) "${chip.text}, selected" else chip.text
     }
 
     /** Applies the theme colours and shapes to the inflated quick-add sheet. */
@@ -638,43 +712,45 @@ class FloatingBubbleService : Service() {
     private fun categoryLabel(category: String): String =
         CATEGORY_EMOJI[category.trim().lowercase()]?.let { "$it  $category" } ?: category
 
-    private fun populatePaidByChips(container: LinearLayout?, people: List<String>) {
+    /** Adds the chips once; taps only restyle the ones that change. */
+    private fun populateSingleChoice(
+        container: LinearLayout?, items: List<String>, label: (String) -> String,
+        selected: () -> String, select: (String) -> Unit
+    ) {
         container ?: return
         container.removeAllViews()
-        people.forEach { person ->
-            container.addView(chip(person, person == selectedPaidBy) {
-                selectedPaidBy = person
-                populatePaidByChips(container, people)
-            })
+        val chips = LinkedHashMap<String, TextView>()
+        fun refresh() = chips.forEach { (item, view) -> setChipSelected(view, item == selected()) }
+        items.forEach { item ->
+            chips[item] = chip(label(item)) { select(item); refresh() }.also { container.addView(it) }
         }
+        refresh()
     }
 
     private fun populateSplitWithChips(container: LinearLayout?, people: List<String>) {
         container ?: return
         container.removeAllViews()
-        val allSelected = people.isNotEmpty() && selectedSplitWith.containsAll(people)
-        container.addView(chip("Everyone", allSelected) {
+        val chips = LinkedHashMap<String, TextView>()
+        lateinit var everyone: TextView
+        fun allSelected() = people.isNotEmpty() && selectedSplitWith.containsAll(people)
+        fun refresh() {
+            setChipSelected(everyone, allSelected())
+            chips.forEach { (person, view) -> setChipSelected(view, person in selectedSplitWith) }
+        }
+        everyone = chip("Everyone") {
+            val all = allSelected()
             selectedSplitWith.clear()
-            if (!allSelected) selectedSplitWith.addAll(people)
-            populateSplitWithChips(container, people)
-        })
+            if (!all) selectedSplitWith.addAll(people)
+            refresh()
+        }
+        container.addView(everyone)
         people.forEach { person ->
-            container.addView(chip(person, selectedSplitWith.contains(person)) {
+            chips[person] = chip(person) {
                 if (!selectedSplitWith.remove(person)) selectedSplitWith.add(person)
-                populateSplitWithChips(container, people)
-            })
+                refresh()
+            }.also { container.addView(it) }
         }
-    }
-
-    private fun populateCategoryChips(container: LinearLayout?, categories: List<String>) {
-        container ?: return
-        container.removeAllViews()
-        categories.forEach { category ->
-            container.addView(chip(categoryLabel(category), category == selectedCategory) {
-                selectedCategory = category
-                populateCategoryChips(container, categories)
-            })
-        }
+        refresh()
     }
 
     private fun closeQuickAddForm(showBubbleAfter: Boolean = true) {
@@ -897,16 +973,28 @@ class FloatingBubbleService : Service() {
     }
 
     private fun removeAllViews() {
-        listOf(bubbleView, quickAddView, backdropView, dismissView).forEach { safeRemoveView(it) }
+        listOf(bubbleView, quickAddView, dismissView).forEach { safeRemoveView(it) }
         bubbleView = null
         quickAddView = null
-        backdropView = null
         dismissView = null
     }
 
     private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
 
+    /**
+     * Positions are measured on the whole screen. Without this, Android starts the window after the
+     * camera cut-out when the phone is held sideways, which pushed the bubble half off the screen.
+     */
+    private fun coverCutout(params: WindowManager.LayoutParams) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
     private fun safeAdd(view: View, params: WindowManager.LayoutParams): Boolean = try {
+        coverCutout(params)
         params.windowAnimations = 0 // we animate the views ourselves; see safeRemoveView
         windowManager.addView(view, params)
         true
@@ -925,10 +1013,14 @@ class FloatingBubbleService : Service() {
      * Removes an overlay window with no system exit animation. With the default animation the
      * window's last fully-opaque frame was shown again for a couple of frames after our own fade
      * had finished, which looked like the form flickering back before closing.
+     *
+     * Checks `parent` rather than `isAttachedToWindow`: the latter only turns true on the first
+     * frame after addView, so a window removed right after being added (a quick drag that adds
+     * and removes the dismiss zone within one frame) was skipped and stayed on screen for good.
      */
     private fun safeRemoveView(view: View?) {
         try {
-            if (view != null && view.isAttachedToWindow) {
+            if (view != null && view.parent != null) {
                 view.visibility = View.INVISIBLE
                 windowManager.removeView(view)
             }

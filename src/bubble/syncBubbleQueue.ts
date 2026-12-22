@@ -7,8 +7,9 @@
 //
 // Each queued expense is written with its queueId as the Firestore document id, so retries
 // (after a timeout, crash or a second sync) overwrite the same document: no duplicates.
-import { auth, db } from '../../firebase';
+import { auth, db } from '../services/firebase';
 import FloatingBubble from '../native/FloatingBubble';
+import { loadGroupOwners } from '../data/sharing';
 import { buildExpense, saveExpense, type NewExpenseInput } from '../data/expenseRepository';
 
 export const BUBBLE_SYNC_TASK = 'BubbleSyncQueue';
@@ -40,6 +41,8 @@ async function runSync(): Promise<SyncSummary> {
   await auth.authStateReady();
   const user = auth.currentUser;
 
+  const owners = user ? await loadGroupOwners(user.uid) : {};
+
   const done: string[] = [];
   for (const item of pending) {
     const queueId = String(item.queueId || '');
@@ -60,6 +63,7 @@ async function runSync(): Promise<SyncSummary> {
     const built = buildExpense(item as NewExpenseInput, {
       friends: [],
       userId: user.uid,
+      ownerId: owners[String(item.sessionId)],
       sessionId: String(item.sessionId || ''),
       now: typeof item.createdAt === 'number' ? new Date(item.createdAt) : undefined,
     });
@@ -84,6 +88,11 @@ async function runSync(): Promise<SyncSummary> {
       }
     } catch (e: any) {
       summary.failed++;
+      if (built.expense.createdBy && e?.code === 'permission-denied') {
+        done.push(queueId); // no longer a member of that group: retrying can never work
+        FloatingBubble.reportQueuedResult(queueId, false, 'You are no longer in this group.');
+        continue;
+      }
       FloatingBubble.reportQueuedResult(queueId, false, e?.message || 'Could not save. It will retry later.');
     }
   }

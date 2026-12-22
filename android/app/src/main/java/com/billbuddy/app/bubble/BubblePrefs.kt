@@ -16,9 +16,16 @@ object BubblePrefs {
     const val KEY_SESSION_ID = "activeSessionId"
     const val KEY_CATEGORIES = "categories"
     const val KEY_FRIENDS = "friends"
+    const val KEY_POOL_ENABLED = "poolEnabled"
+
+    /** `paidBy` value for expenses paid from the common pool; same as POOL_NAME in src/domain/types.ts. */
+    const val POOL_NAME = "Common Pool"
     const val KEY_THEME_PRIMARY = "themePrimary"
     const val KEY_THEME_ACCENT = "themeAccent"
     const val KEY_THEME_DARK = "themeDark"
+    /** Where the user left the bubble: screen side, and height as a fraction of the screen. */
+    const val KEY_ON_LEFT = "bubbleOnLeft"
+    const val KEY_HEIGHT = "bubbleHeight"
     private const val KEY_PENDING = "pendingExpenses"
     private const val MAX_PENDING = 200
 

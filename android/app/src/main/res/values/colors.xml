@@ -1,4 +1,6 @@
 <resources>
     <color name="nav_bar_color">#FFFFFFFF</color>
+    <!-- Same as BACKGROUND in src/ui/SplashScreen.tsx -->
+    <color name="splash_background">#FF0F172A</color>
 </resources>
 

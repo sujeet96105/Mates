@@ -91,6 +91,11 @@ const FloatingBubble = {
     native?.saveUserInfo(userId, displayName, sessionId, JSON.stringify(categories), JSON.stringify(friends));
   },
 
+  /** Whether the active group has a common pool, so the bubble offers it under "Paid by". */
+  setPoolEnabled(enabled: boolean): void {
+    native?.setPoolEnabled?.(enabled);
+  },
+
   /** Theme colours (#RRGGBB) so the bubble and its quick-add sheet match the app. */
   setTheme(primary: string, accent: string, isDark: boolean): void {
     native?.setBubbleTheme?.(primary, accent, isDark);

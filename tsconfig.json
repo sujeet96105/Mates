@@ -5,12 +5,10 @@
   },
   "include": [
     "types/**/*.d.ts",
-    "App.tsx",
-    "firebase.ts",
     "**/*.ts",
     "**/*.tsx"
   ],
   "exclude": [
-    "pdfExport.ts"
+    "old-screens"
   ]
 }

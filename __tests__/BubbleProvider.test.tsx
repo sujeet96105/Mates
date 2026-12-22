@@ -18,6 +18,7 @@ jest.mock('../src/native/FloatingBubble', () => ({
     isIgnoringBatteryOptimizations: jest.fn(() => Promise.resolve(true)),
     openAppSettings: jest.fn(() => Promise.resolve()),
     setTheme: jest.fn(),
+    setPoolEnabled: jest.fn(),
     getPendingExpenses: jest.fn(() => Promise.resolve([])),
     removePendingExpenses: jest.fn(),
   },
@@ -25,19 +26,20 @@ jest.mock('../src/native/FloatingBubble', () => ({
 }));
 
 let mockUser: any = { uid: 'u1', displayName: 'A', email: 'a@x.test' };
-jest.mock('../AuthProvider', () => ({ useAuth: () => ({ user: mockUser, isLoading: false }) }));
-jest.mock('../AppStateProvider', () => ({
-  useAppState: () => ({ activeSessionId: 's1', categories: ['Food'], friends: ['A', 'B'] }),
+jest.mock('../src/state/AuthProvider', () => ({ useAuth: () => ({ user: mockUser, isLoading: false }) }));
+jest.mock('../src/state/AppStateProvider', () => ({
+  useAppState: () => ({ activeSessionId: 's1', categories: ['Food'], friends: ['A', 'B'], isLoading: mockGroupLoading }),
 }));
+let mockGroupLoading = false;
 const mockShowMessage = jest.fn();
 const mockConfirm = jest.fn(() => Promise.resolve(true));
-jest.mock('../AppMessage', () => ({ useAppMessage: () => ({ showMessage: mockShowMessage, confirm: mockConfirm }) }));
-jest.mock('../firebase', () => ({
+jest.mock('../src/ui/AppMessage', () => ({ useAppMessage: () => ({ showMessage: mockShowMessage, confirm: mockConfirm }) }));
+jest.mock('../src/services/firebase', () => ({
   db: {},
   auth: { authStateReady: () => Promise.resolve(), currentUser: { uid: 'u1' } },
 }));
 
-import { BubbleProvider, useBubbleSettings } from '../BubbleProvider';
+import { BubbleProvider, useBubbleSettings } from '../src/state/BubbleProvider';
 import FloatingBubbleMock from '../src/native/FloatingBubble';
 
 const mockNative = FloatingBubbleMock as unknown as Record<string, jest.Mock>;
@@ -76,6 +78,14 @@ describe('BubbleProvider', () => {
     expect(ctxValue.bubbleEnabled).toBe(true);
     expect(mockNative.saveUserInfo).toHaveBeenCalledWith('u1', 'A', 's1', ['Food'], ['A', 'B']);
     expect(mockNative.startBubble).toHaveBeenCalled();
+    act(() => tree.unmount());
+  });
+
+  it('does not overwrite the bubble\'s friends while the group is loading', async () => {
+    mockGroupLoading = true;
+    const tree = await renderProvider();
+    mockGroupLoading = false;
+    expect(mockNative.saveUserInfo).not.toHaveBeenCalled();
     act(() => tree.unmount());
   });
 

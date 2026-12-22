@@ -4,9 +4,9 @@
 
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
-import App from '../App';
+import App from '../src/app/App';
 
-jest.mock('../firebase', () => ({
+jest.mock('../src/services/firebase', () => ({
   db: {},
   registerUser: jest.fn(),
   loginUser: jest.fn(),

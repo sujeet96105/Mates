@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Floating quick-add bubble (60 × 60 dp window). Colours are applied in code from the user's
-  Bill Buddy theme (BubbleTheme): gradient circle, ₹ glyph, small + badge.
+  Floating quick-add bubble (60 × 60 dp window). The app logo with a small + badge, whose
+  colour comes from the user's Bill Buddy theme (BubbleTheme).
 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/bubbleRoot"
@@ -10,18 +10,16 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <TextView
+    <!-- The logo is already round; the padding shows the white ring behind it. -->
+    <ImageView
         android:id="@+id/bubbleCircle"
         android:layout_width="52dp"
         android:layout_height="52dp"
         android:layout_gravity="center"
         android:elevation="6dp"
-        android:gravity="center"
-        android:includeFontPadding="false"
-        android:text="₹"
-        android:textColor="#FFFFFF"
-        android:textSize="24sp"
-        android:textStyle="bold" />
+        android:importantForAccessibility="no"
+        android:padding="2dp"
+        android:src="@drawable/bubble_logo" />
 
     <TextView
         android:id="@+id/bubbleBadge"

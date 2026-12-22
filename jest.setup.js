@@ -60,6 +60,11 @@ jest.mock('firebase/firestore', () => ({
   where: jest.fn(),
   deleteDoc: jest.fn(),
   writeBatch: jest.fn(),
+  updateDoc: jest.fn(() => Promise.resolve()),
+  runTransaction: jest.fn(() => Promise.resolve()),
+  deleteField: jest.fn(() => 'DELETE'),
+  arrayUnion: jest.fn((...v) => ({ union: v })),
+  arrayRemove: jest.fn((...v) => ({ remove: v })),
   onSnapshot: jest.fn(() => jest.fn()),
 }));
 
