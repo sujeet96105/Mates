@@ -1,6 +1,5 @@
 import React from 'react';
 import { StatusBar, StyleSheet } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppStateProvider } from '../state/AppStateProvider';
 import { AuthProvider, useAuth } from '../state/AuthProvider';
@@ -16,9 +15,6 @@ import SplashScreen from '../ui/SplashScreen';
 import MainApp from './MainApp';
 
 const rootStyles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
   container: {
     flex: 1,
   },
@@ -42,41 +38,39 @@ function AppRoot() {
 
   return (
     <ErrorBoundary>
-      <GestureHandlerRootView style={rootStyles.flex}>
-        <SafeAreaProvider>
-          <StatusBar
-            translucent
-            backgroundColor="transparent"
-            barStyle={isDark ? 'light-content' : 'dark-content'}
-          />
-          <SafeAreaView
-            style={[rootStyles.container, { backgroundColor }]}
-            edges={['top', 'left', 'right']}
-          >
-            <ErrorBoundary>
-              <AppMessageProvider>
-                <ErrorBoundary>
-                  <AuthProvider>
-                    <ErrorBoundary>
-                      <AppStateProvider>
-                        <GroupMoneyProvider>
-                          <SharingProvider>
-                            <BubbleProvider>
-                              <ErrorBoundary>
-                                <AppWithAuth />
-                              </ErrorBoundary>
-                            </BubbleProvider>
-                          </SharingProvider>
-                        </GroupMoneyProvider>
-                      </AppStateProvider>
-                    </ErrorBoundary>
-                  </AuthProvider>
-                </ErrorBoundary>
-              </AppMessageProvider>
-            </ErrorBoundary>
-          </SafeAreaView>
-        </SafeAreaProvider>
-      </GestureHandlerRootView>
+      <SafeAreaProvider>
+        <StatusBar
+          translucent
+          backgroundColor="transparent"
+          barStyle={isDark ? 'light-content' : 'dark-content'}
+        />
+        <SafeAreaView
+          style={[rootStyles.container, { backgroundColor }]}
+          edges={['top', 'left', 'right']}
+        >
+          <ErrorBoundary>
+            <AppMessageProvider>
+              <ErrorBoundary>
+                <AuthProvider>
+                  <ErrorBoundary>
+                    <AppStateProvider>
+                      <GroupMoneyProvider>
+                        <SharingProvider>
+                          <BubbleProvider>
+                            <ErrorBoundary>
+                              <AppWithAuth />
+                            </ErrorBoundary>
+                          </BubbleProvider>
+                        </SharingProvider>
+                      </GroupMoneyProvider>
+                    </AppStateProvider>
+                  </ErrorBoundary>
+                </AuthProvider>
+              </ErrorBoundary>
+            </AppMessageProvider>
+          </ErrorBoundary>
+        </SafeAreaView>
+      </SafeAreaProvider>
     </ErrorBoundary>
   );
 }

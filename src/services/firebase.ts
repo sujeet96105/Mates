@@ -206,7 +206,6 @@ const deleteAccountAndData = async (): Promise<void> => {
 };
 
 export {
-  app,
   db,
   auth,
   registerUser,

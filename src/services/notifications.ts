@@ -1,7 +1,7 @@
 import notifee, { AndroidImportance } from '@notifee/react-native';
 import { Platform, PermissionsAndroid, ToastAndroid } from 'react-native';
 
-export async function ensureNotificationPermissions() {
+async function ensureNotificationPermissions() {
   // iOS permission
   if (Platform.OS === 'ios') {
     await notifee.requestPermission();

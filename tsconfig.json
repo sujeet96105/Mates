@@ -7,8 +7,5 @@
     "types/**/*.d.ts",
     "**/*.ts",
     "**/*.tsx"
-  ],
-  "exclude": [
-    "old-screens"
   ]
 }

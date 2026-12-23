@@ -28,7 +28,6 @@ Android app built with React Native 0.80 and Firebase. ("Mates" is the internal 
 | `src/native/`, `src/bubble/` | Bridges to the Kotlin modules; bubble queue sync |
 | `firestore.rules` | Security rules (publish in Firebase Console) |
 | `notes/`, `store/` | Internal notes; Play Store release notes |
-| `old-screens/` | Screens from before the redesign; not used by the app |
 | `android/app/src/main/java/com/billbuddy/app/` | Kotlin native modules (PdfSaver, FloatingBubble) |
 | `functions/` | Firebase Cloud Function: deletes user data when an Auth user is deleted |
 | `docs/` | Privacy policy and account-deletion pages |
