@@ -146,6 +146,12 @@ class FloatingBubbleModule(
             .apply()
     }
 
+    /** Whether the active group uses a common pool, so the bubble can offer it under "Paid by". */
+    @ReactMethod
+    fun setPoolEnabled(enabled: Boolean) {
+        BubblePrefs.prefs(reactCtx).edit().putBoolean(BubblePrefs.KEY_POOL_ENABLED, enabled).apply()
+    }
+
     @ReactMethod
     fun clearUserInfo() {
         BubblePrefs.prefs(reactCtx).edit()
@@ -154,6 +160,7 @@ class FloatingBubbleModule(
             .remove(BubblePrefs.KEY_SESSION_ID)
             .remove(BubblePrefs.KEY_CATEGORIES)
             .remove(BubblePrefs.KEY_FRIENDS)
+            .remove(BubblePrefs.KEY_POOL_ENABLED)
             .apply()
     }
 

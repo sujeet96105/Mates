@@ -52,12 +52,6 @@ data class BubblePalette(
         if (strokePx > 0) setStroke(strokePx, strokeColor)
     }
 
-    fun gradientOval(strokePx: Int, strokeColor: Int): GradientDrawable =
-        GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(primary, accent)).apply {
-            shape = GradientDrawable.OVAL
-            setStroke(strokePx, strokeColor)
-        }
-
     fun gradientButton(radiusPx: Float): GradientDrawable =
         GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(primary, accent)).apply {
             cornerRadius = radiusPx
@@ -76,7 +70,13 @@ object BubbleTheme {
     private const val DEFAULT_PRIMARY = 0xFF8B5CF6.toInt()
     private const val DEFAULT_ACCENT = 0xFF3B82F6.toInt()
 
-    fun load(ctx: Context): BubblePalette {
+    /** Kept in memory: the sheet asks for it for every chip and button. */
+    @Volatile
+    private var cached: BubblePalette? = null
+
+    fun load(ctx: Context): BubblePalette = cached ?: read(ctx).also { cached = it }
+
+    private fun read(ctx: Context): BubblePalette {
         val prefs = BubblePrefs.prefs(ctx)
         return BubblePalette(
             primary = parse(prefs.getString(BubblePrefs.KEY_THEME_PRIMARY, null), DEFAULT_PRIMARY),
@@ -97,7 +97,8 @@ object BubbleTheme {
                 .putString(BubblePrefs.KEY_THEME_PRIMARY, primary)
                 .putString(BubblePrefs.KEY_THEME_ACCENT, accent)
                 .putBoolean(BubblePrefs.KEY_THEME_DARK, dark)
-                .commit() // synchronous: the service reads it right after
+                .apply()
+            cached = null
         }
         return changed
     }

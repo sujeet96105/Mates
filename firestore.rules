@@ -1,0 +1,112 @@
+rules_version = '2';
+
+// Data layout
+//   users/{uid}                       friends/categories of one user (private)
+//   users/{uid}/sessions/{groupId}    a group, owned by uid. members.{uid} = { name } can use it too
+//   users/{uid}/joined/{groupId}      pointer to a group owned by someone else (private)
+//   invites/{groupId}_{email}         an invitation, readable by its owner and the invited email
+//   expenses/{id}                     userId = group owner, createdBy = member who added it
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isUser(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function isMemberOf(group) {
+      return request.auth != null && request.auth.uid in group.get('members', {});
+    }
+    function isGroupMember(ownerId, groupId) {
+      return isMemberOf(get(/databases/$(database)/documents/users/$(ownerId)/sessions/$(groupId)).data);
+    }
+    // Only a verified address proves that the invited person is the one asking.
+    function isEmail(email) {
+      return request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == email;
+    }
+
+    // Your own user document. The app can never set or change 'role'.
+    match /users/{uid} {
+      allow read, delete: if isUser(uid);
+      allow create: if isUser(uid) && !('role' in request.resource.data);
+      allow update: if isUser(uid)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role']);
+    }
+    // Everything below it, including the groups you own. {collection} is needed: a plain
+    // {document=**} also matches the user document itself and would skip the 'role' check.
+    match /users/{uid}/{collection}/{document=**} {
+      allow read, write: if isUser(uid);
+    }
+
+    // Groups owned by someone else.
+    match /users/{ownerId}/sessions/{groupId} {
+      function changed() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+      function memberChanges() {
+        return request.resource.data.get('members', {}).diff(resource.data.get('members', {}));
+      }
+      function invite() {
+        return get(/databases/$(database)/documents/invites/$(groupId + '_' + request.auth.token.email.lower())).data;
+      }
+      function joins() {
+        return changed().hasOnly(['members'])
+          && memberChanges().affectedKeys().hasOnly([request.auth.uid])
+          && memberChanges().addedKeys().hasOnly([request.auth.uid])
+          && memberChanges().addedKeys().size() == 1
+          && isEmail(invite().email)
+          && invite().ownerUid == ownerId
+          && request.resource.data.members[request.auth.uid].name == invite().friendName;
+      }
+      function leaves() {
+        return changed().hasOnly(['members'])
+          && memberChanges().affectedKeys().hasOnly([request.auth.uid])
+          && memberChanges().removedKeys().hasOnly([request.auth.uid])
+          && memberChanges().removedKeys().size() == 1;
+      }
+      // Members use the pool and borrowed-money records and can add friends, but not remove them.
+      function edits() {
+        return isMemberOf(resource.data)
+          && changed().hasOnly(['roommates', 'pool', 'loans', 'updatedAt'])
+          && request.resource.data.get('roommates', []).hasAll(resource.data.get('roommates', []));
+      }
+      allow get: if isMemberOf(resource.data);
+      allow update: if request.auth != null && (edits() || leaves() || joins());
+    }
+
+    match /invites/{inviteId} {
+      allow read, delete: if isUser(resource.data.ownerUid) || isEmail(resource.data.email);
+      allow create: if isUser(request.resource.data.ownerUid)
+        && inviteId == request.resource.data.groupId + '_' + request.resource.data.email;
+      allow update: if isUser(resource.data.ownerUid) && isUser(request.resource.data.ownerUid)
+        && inviteId == request.resource.data.groupId + '_' + request.resource.data.email;
+    }
+
+    match /expenses/{expenseId} {
+      function hasRequiredExpenseFields() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['amount', 'category', 'date', 'description', 'id', 'paidBy',
+            'splitWith', 'time', 'userId', 'firestoreId'])
+          && d.amount is number && d.description is string && d.category is string
+          && d.date is string && d.time is string && d.paidBy is string
+          && d.userId is string && d.splitWith is list;
+      }
+      allow read: if isUser(resource.data.userId)
+        || isGroupMember(resource.data.userId, resource.data.sessionId);
+      allow create: if hasRequiredExpenseFields() && (isUser(request.resource.data.userId)
+        || (isUser(request.resource.data.createdBy)
+          && isGroupMember(request.resource.data.userId, request.resource.data.sessionId)));
+      allow update: if (isUser(resource.data.userId) && isUser(request.resource.data.userId))
+        || (isUser(resource.data.createdBy)
+          && hasRequiredExpenseFields()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'sessionId', 'createdBy'])
+          && isGroupMember(resource.data.userId, resource.data.sessionId));
+      allow delete: if isUser(resource.data.userId)
+        || (isUser(resource.data.createdBy) && isGroupMember(resource.data.userId, resource.data.sessionId));
+    }
+
+    // Old top-level sessions, kept so account deletion can clean them up.
+    match /sessions/{sessionId} {
+      allow read, delete: if isUser(resource.data.userId);
+    }
+  }
+}

@@ -28,8 +28,9 @@ exports.cleanupUserData = functions.auth.user().onDelete(async (user) => {
     await db.recursiveDelete(userDocRef);
 
     // Top-level collections keyed by userId (current `expenses`, legacy `sessions`)
-    for (const col of ['expenses', 'sessions']) {
-      const snap = await db.collection(col).where('userId', '==', uid).get();
+    // and invitations sent by this user
+    for (const [col, field] of [['expenses', 'userId'], ['sessions', 'userId'], ['invites', 'ownerUid']]) {
+      const snap = await db.collection(col).where(field, '==', uid).get();
       const writer = db.bulkWriter();
       snap.docs.forEach((d) => writer.delete(d.ref));
       await writer.close();

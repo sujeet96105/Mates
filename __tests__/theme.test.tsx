@@ -1,8 +1,8 @@
 import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ThemeProvider, useThemeSettings, THEME_STORAGE_KEY } from '../ThemeProvider';
-import { useTheme } from '../useTheme';
+import { ThemeProvider, useThemeSettings, THEME_STORAGE_KEY } from '../src/theme/ThemeProvider';
+import { useTheme } from '../src/theme/useTheme';
 import { THEME_PRESETS, getPreset } from '../src/theme/presets';
 
 let theme: ReturnType<typeof useTheme>;

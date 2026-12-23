@@ -1,5 +1,8 @@
 // Shared domain types for expenses, sessions and balances.
 
+/** `paidBy` value for expenses paid from the group's common pool. Reserved: not usable as a friend's name. */
+export const POOL_NAME = 'Common Pool';
+
 export interface Expense {
   id?: number;
   description: string;
@@ -9,7 +12,10 @@ export interface Expense {
   date: string;
   time: string;
   category: string;
+  /** Owner of the group (not always the person who added it, see createdBy). */
   userId?: string;
+  /** Set when a member added it to a group owned by someone else. */
+  createdBy?: string;
   firestoreId?: string;
   createdAt?: number;
   sessionId?: string;
@@ -34,7 +40,7 @@ export interface ExpenseSession {
   sessionName: string;
   sessionType: string; // e.g., Personal, Trip
   createdDate: number; // epoch millis
-  userId: string;
+  userId: string; // owner: differs from the signed-in user in a joined group
 }
 
 export const DEFAULT_CATEGORIES = [

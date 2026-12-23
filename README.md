@@ -16,23 +16,28 @@ Android app built with React Native 0.80 and Firebase. ("Mates" is the internal 
 ## Project layout
 | Path | What it is |
 |---|---|
-| `index.js`, `App.tsx`, `App.styles.ts` | Entry point, app shell, tabs, header |
-| `AppStateProvider.tsx` | App state: Firestore listeners, cache, expense/session/friend actions |
-| `src/domain/` | Pure types and balance/settlement maths (unit-tested) |
-| `AuthProvider.tsx`, `AuthScreens.tsx` | Auth context and screens |
-| `firebase.ts` | Firebase init, auth helpers, account data deletion |
-| `*Tab.tsx`, `UserProfile.tsx` | Screens |
-| `pdfExport_clean.ts`, `src/native/PdfSaver.ts` | PDF generation and the native save bridge |
-| `BubbleProvider.tsx`, `src/native/FloatingBubble.ts` | Floating quick-add bubble controller and native bridge |
-| `src/data/expenseRepository.ts` | Shared expense validation and saving (app form and bubble) |
+| `index.js` | Entry point; registers the app and the bubble's background sync |
+| `src/app/` | `App.tsx` (providers, sign-in check), `MainApp.tsx` (header, tabs, ad banner) |
+| `src/screens/` | Screens, pages and sheets |
+| `src/ui/` | Shared UI: kit, icons, dialogs, splash, loading skeletons, ad card |
+| `src/state/` | Context providers: auth, groups/expenses, pool and loans, sharing, bubble |
+| `src/domain/` | Pure types and money maths (unit-tested) |
+| `src/data/` | Firestore writes: expenses, invitations and shared groups |
+| `src/services/` | Firebase init and account deletion, PDF export, notifications |
+| `src/theme/`, `src/config/`, `src/guide/` | Colours, ad unit ids, in-app guide text |
+| `src/native/`, `src/bubble/` | Bridges to the Kotlin modules; bubble queue sync |
+| `firestore.rules` | Security rules (publish in Firebase Console) |
+| `notes/`, `store/` | Internal notes; Play Store release notes |
 | `android/app/src/main/java/com/billbuddy/app/` | Kotlin native modules (PdfSaver, FloatingBubble) |
 | `functions/` | Firebase Cloud Function: deletes user data when an Auth user is deleted |
 | `docs/` | Privacy policy and account-deletion pages |
 
 ### Firestore data model
 - `users/{uid}`: profile (friends, categories)
-- `users/{uid}/sessions/{sessionId}`: expense sessions (each with its own friends)
-- `expenses/{id}`: expenses, keyed by `userId` and `sessionId`
+- `users/{uid}/sessions/{sessionId}`: groups (friends, pool, loans, and `members` who joined)
+- `users/{uid}/joined/{sessionId}`: groups of other people this user joined
+- `invites/{sessionId}_{email}`: open invitations
+- `expenses/{id}`: expenses, keyed by `userId` (group owner) and `sessionId`
 
 Older accounts may still have legacy data in `users/{uid}/expenses`, `users/{uid}/trips/*/expenses` and top-level `sessions`. The app no longer reads these; account deletion still cleans them up.
 
@@ -84,7 +89,7 @@ Opt-in from **Profile > Features > Floating Quick-Add Bubble**. A small chat-hea
 
 | File | Role |
 |---|---|
-| `BubbleProvider.tsx` | App-wide controller: toggle state, permission flow, saves, queue sync |
+| `src/state/BubbleProvider.tsx` | App-wide controller: toggle state, permission flow, saves, queue sync |
 | `src/native/FloatingBubble.ts` | JS wrapper for the native module |
 | `android/.../bubble/FloatingBubbleService.kt` | Overlay service: bubble, form, notification |
 | `android/.../bubble/FloatingBubbleModule.kt` | React Native bridge |

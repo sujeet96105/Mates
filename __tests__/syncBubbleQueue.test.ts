@@ -13,7 +13,7 @@ const mockAuth: { currentUser: any; authStateReady: jest.Mock } = {
   currentUser: { uid: 'u1' },
   authStateReady: jest.fn(() => Promise.resolve()),
 };
-jest.mock('../firebase', () => ({
+jest.mock('../src/services/firebase', () => ({
   db: {},
   get auth() {
     return mockAuth;
@@ -95,5 +95,24 @@ describe('syncBubbleQueue', () => {
     expect(summary.failed).toBe(1);
     expect(mockNative.reportQueuedResult).toHaveBeenCalledWith('q1', false, 'permission-denied');
     expect(mockNative.removePendingExpenses).toHaveBeenCalledWith([]);
+  });
+});
+
+describe('bubble expenses for a joined group', () => {
+  const owners = require('@react-native-async-storage/async-storage');
+  beforeEach(() => owners.setItem('mates:user:u1:groupOwners', JSON.stringify({ s1: 'owner' })));
+  afterEach(() => owners.clear());
+
+  it('are filed under the group owner', async () => {
+    mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
+    await syncBubbleQueue();
+    expect((setDoc as jest.Mock).mock.calls[0][1]).toMatchObject({ userId: 'owner', createdBy: 'u1' });
+  });
+
+  it('are dropped, not retried forever, after losing access', async () => {
+    mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
+    (setDoc as jest.Mock).mockImplementation(() => Promise.reject(Object.assign(new Error('no'), { code: 'permission-denied' })));
+    await syncBubbleQueue();
+    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith(['q1']);
   });
 });

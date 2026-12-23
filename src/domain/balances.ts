@@ -4,7 +4,11 @@
 //  - every split adds up exactly to the expense amount (no lost or invented paise),
 //  - balances across the group always sum to exactly 0,
 //  - settlements clear every balance exactly.
+import { POOL_NAME } from './types';
 import type { Balance, Expense, SettlementItem, SummaryData } from './types';
+
+/** True for expenses paid from the common pool (nobody paid from their own pocket). */
+export const isPoolExpense = (e: Pick<Expense, 'paidBy'>): boolean => e.paidBy?.trim() === POOL_NAME;
 
 const expenseKey = (e: Expense): string =>
   e.firestoreId || (e.id ? `id-${e.id}` : `${e.date}-${e.time}-${e.description}-${e.amount}-${e.paidBy}`);
@@ -41,7 +45,10 @@ export function splitPaise(totalPaise: number, count: number): number[] {
   return Array.from({ length: count }, (_, i) => base + (i < remainder ? 1 : 0));
 }
 
-/** The people an expense is split between: payer first, then splitWith (trimmed, de-duplicated). */
+/**
+ * The people an expense is split between: payer first, then splitWith (trimmed, de-duplicated).
+ * For a pool expense the pool itself is not a person, so only splitWith counts.
+ */
 export function getParticipants(expense: Expense, friends: string[]): string[] {
   const payer = expense.paidBy?.trim();
   if (!payer) return [];
@@ -50,6 +57,7 @@ export function getParticipants(expense: Expense, friends: string[]): string[] {
   const others = (splitWith.length > 0 ? splitWith : friends.filter((f) => f.trim() !== payer))
     .map((name) => (typeof name === 'string' ? name.trim() : ''))
     .filter(Boolean);
+  if (payer === POOL_NAME) return Array.from(new Set(others.filter((name) => name !== POOL_NAME)));
   return Array.from(new Set([payer, ...others]));
 }
 
@@ -68,6 +76,7 @@ export function computeBalances(expenses: Expense[], friends: string[]): Summary
     map.set(name, (map.get(name) ?? 0) + paise);
 
   dedupeExpenses(expenses).forEach((expense) => {
+    if (isPoolExpense(expense)) return; // settled through the pool, not between people
     const amountPaise = toPaise(expense.amount);
     if (!Number.isFinite(amountPaise) || amountPaise <= 0) return;
     const participants = getParticipants(expense, friends);
