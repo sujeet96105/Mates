@@ -15,15 +15,15 @@ import {
   writeBatch,
   DocumentData,
   FirestoreError,
-  QueryDocumentSnapshot,
   QuerySnapshot,
 } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppMessage } from '../ui/AppMessage';
-import { DEFAULT_CATEGORIES, POOL_NAME } from '../domain/types';
+import { DEFAULT_CATEGORIES, POOL_NAME, SOLO_ID, SOLO_NAME } from '../domain/types';
 import type { Expense, ExpenseSession, SettlementItem, SummaryData } from '../domain/types';
-import { computeBalances, computeSettlements } from '../domain/balances';
-import { toLocalDateKey, todayKey } from '../domain/dates';
+import { computeBalances, directSettlements } from '../domain/balances';
+import { useMonthSpent } from './useMonthSpent';
+import { cleanExpense, cleanMembers, cleanNames } from '../data/clean';
 import { findInviteIds, forgetGroup, groupRef, rememberGroupOwners, removeFriend, type Members } from '../data/sharing';
 import { buildExpense, saveExpense, type NewExpenseInput } from '../data/expenseRepository';
 
@@ -59,6 +59,14 @@ interface AppStateContextType {
   /** Owner of the open group; null until it is loaded. */
   activeOwnerId: string | null;
   isGroupOwner: boolean;
+  /** "Just me" mode: the private space for own expenses is open, nothing is split. */
+  solo: boolean;
+  /** Switches between the private space and the group that was open last. */
+  setSolo: (on: boolean) => void;
+  /** The open group, or in "Just me" mode the one `setSolo(false)` goes back to. */
+  groupName: string;
+  /** Spent this month in both places; null until known. */
+  monthTotals: { solo: number | null; group: number | null };
   /** People who joined the open group through an invite. */
   members: Members;
   /** Opens a group that was just created or joined, even before it appears in `sessions`. */
@@ -104,6 +112,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const activeSession = sessions.find(x => x.sessionId === activeSessionId);
   const activeOwnerId = activeSession?.userId ?? null;
   const isGroupOwner = !!uid && activeOwnerId === uid;
+  const solo = activeSessionId === SOLO_ID;
+  const lastGroup = useRef<string | null>(null); // where leaving "Just me" goes back to
+  const shared = sessions.filter(x => x.sessionId !== SOLO_ID);
+  const group = solo ? shared.find(x => x.sessionId === lastGroup.current) ?? shared[0] : activeSession;
+  const groupName = group?.sessionName ?? 'With friends';
+  const soloSpent = useMonthSpent(uid, SOLO_ID);
+  const groupSpent = useMonthSpent(group?.userId, group?.sessionId);
+  const monthTotals = useMemo(() => ({ solo: soloSpent, group: groupSpent }), [soloSpent, groupSpent]);
 
   // Groups just created or joined here that the listeners may not have delivered yet.
   const expectedGroups = useRef(new Set<string>());
@@ -137,6 +153,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     if (uid && activeSessionId) {
       AsyncStorage.setItem(`mates:user:${uid}:activeSessionId`, activeSessionId).catch(() => {});
+      if (activeSessionId !== SOLO_ID) {
+        lastGroup.current = activeSessionId;
+        AsyncStorage.setItem(`mates:user:${uid}:lastGroupId`, activeSessionId).catch(() => {});
+      }
     }
   }, [activeSessionId, uid]);
 
@@ -153,7 +173,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const cached = JSON.parse((await AsyncStorage.getItem(cacheKey)) ?? 'null');
           if (isMounted && Array.isArray(cached?.categories)) setCategories(cached.categories);
           const savedActive = await AsyncStorage.getItem(`mates:user:${uid}:activeSessionId`);
-          if (isMounted && savedActive) setActiveSessionId(savedActive);
+          const savedGroup = await AsyncStorage.getItem(`mates:user:${uid}:lastGroupId`);
+          if (isMounted) {
+            lastGroup.current = savedGroup;
+            if (savedActive) setActiveSessionId(savedActive);
+          }
         } catch (e) {
           console.warn('[Cache] Failed to load from AsyncStorage', e);
         }
@@ -178,8 +202,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               const data = d.data() as any;
               return {
                 sessionId: d.id,
-                sessionName: data.sessionName || 'Session',
-                sessionType: data.sessionType || 'Personal',
+                sessionName: String(data.sessionName || 'Session'),
+                sessionType: String(data.sessionType || 'Personal'),
                 createdDate: typeof data.createdDate === 'number' ? data.createdDate : 0,
                 userId: uid,
               };
@@ -194,11 +218,12 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }));
 
         unsubscribers.push(onSnapshot(query(collection(db!, 'users', uid, 'joined')), { includeMetadataChanges: true }, snapshot => {
-          const list = snapshot.docs.map(d => {
+          // Never a group of someone else in place of the private "Just me" space.
+          const list = snapshot.docs.filter(d => d.id !== SOLO_ID).map(d => {
             const data = d.data() as any;
             return {
               sessionId: d.id,
-              sessionName: data.groupName || 'Shared group',
+              sessionName: String(data.groupName || 'Shared group'),
               sessionType: 'Shared',
               createdDate: typeof data.joinedAt === 'number' ? data.joinedAt : 0,
               userId: String(data.ownerUid),
@@ -228,6 +253,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setOwn(NO_GROUPS);
       setJoined(NO_GROUPS);
       setActiveSessionId(null);
+      lastGroup.current = null;
       setLoadedUser(null);
       expectedGroups.current.clear();
     };
@@ -244,15 +270,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (expectedGroups.current.has(activeSessionId)) return;
       if (!own.synced || !joined.synced) return; // may still arrive
     }
-    if (sessions[0]) {
-      setActiveSessionId(sessions[0].sessionId);
+    const next = sessions.find(x => x.sessionId !== SOLO_ID) ?? sessions[0];
+    if (next) {
+      setActiveSessionId(next.sessionId);
     } else if (own.synced && joined.synced) {
       creatingSessionRef.current = true;
       insertSessionInternal('Personal Daily Expenses', 'Personal', uid)
-        .then(id => { if (id) openGroup(id); })
+        .then(id => {
+          if (!id) return;
+          expectedGroups.current.add(id);
+          setActiveSessionId(prev => (prev === SOLO_ID ? prev : id)); // "Just me" may have been tapped meanwhile
+        })
         .finally(() => { creatingSessionRef.current = false; });
     }
-  }, [uid, activeSessionId, sessions, own.synced, joined.synced, insertSessionInternal, openGroup]);
+  }, [uid, activeSessionId, sessions, own.synced, joined.synced, insertSessionInternal]);
 
   // ── Friends, members and expenses of the open group ──
   const activeName = useRef('');
@@ -287,8 +318,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         arrived('group');
         return;
       }
-      setFriends(Array.isArray(data.roommates) ? data.roommates : []);
-      setMembers(data.members ?? {});
+      setFriends(cleanNames(data.roommates));
+      setMembers(cleanMembers(data.members));
       arrived('group');
     }, (err: FirestoreError) => {
       console.warn('[Firestore] Active group listener error:', err);
@@ -302,18 +333,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       where('sessionId', '==', activeSessionId),
     ), (snapshot: QuerySnapshot<DocumentData>) => {
       if (!isMounted) return;
-      setExpenses(snapshot.docs.map((docSnapshot: QueryDocumentSnapshot<DocumentData>) => {
-        const data = docSnapshot.data();
-        return {
-          ...data,
-          firestoreId: docSnapshot.id,
-          date: typeof data.date === 'object' && data.date?.toDate ? toLocalDateKey(data.date.toDate()) : data.date || todayKey(),
-          time: data.time || new Date().toLocaleTimeString(),
-          createdAt: typeof data.createdAt === 'number'
-            ? data.createdAt
-            : (data.date ? new Date(`${data.date}T00:00:00`).getTime() : Date.now()),
-        } as Expense;
-      }));
+      setExpenses(snapshot.docs.map(d => cleanExpense(d.id, d.data())));
       arrived('expenses');
     }, (err: FirestoreError) => {
       console.warn('[Firestore] Expenses listener error:', err);
@@ -328,34 +348,13 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [uid, activeSessionId, activeOwnerId, showMessage]);
 
-  // Validate expense data when expenses change
-  useEffect(() => {
-    if (expenses.length > 0) {
-      const needsValidation = expenses.some(expense => 
-        typeof expense.amount !== 'number' || 
-        !Array.isArray(expense.splitWith) || 
-        !expense.category
-      );
-      
-      if (needsValidation) {
-        const validExpenses = expenses.map(expense => ({
-          ...expense,
-          amount: Number(expense.amount),
-          splitWith: Array.isArray(expense.splitWith) ? expense.splitWith : [],
-          category: expense.category || 'Other',
-        }));
-        setExpenses(validExpenses);
-      }
-    }
-  }, [expenses]);
-
   // Removed auto-save effect to avoid feedback loops with onSnapshot updates.
   // Saving to Firestore is handled explicitly in action handlers (e.g., handleAddRoommate, confirmAddCategory).
 
 
   const summaryData = useMemo<SummaryData>(() => computeBalances(expenses, friends), [expenses, friends]);
 
-  const settlements = useMemo<SettlementItem[]>(() => computeSettlements(summaryData, friends), [friends, summaryData]);
+  const settlements = useMemo<SettlementItem[]>(() => directSettlements(expenses, friends), [expenses, friends]);
 
   const addExpense = useCallback(async (input: NewExpenseInput): Promise<AddExpenseResult> => {
     if (!user) return { ok: false, error: 'Please sign in first.' };
@@ -382,6 +381,36 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return id;
   }, [insertSessionInternal, openGroup, user]);
 
+  const setSolo = useCallback((on: boolean) => {
+    if (!uid || on === solo) return;
+    if (on) {
+      if (!own.list.some(x => x.sessionId === SOLO_ID)) {
+        // Not awaited, so it also works offline. Merge: it may exist but not have loaded yet.
+        setDoc(groupRef(db!, uid, SOLO_ID), {
+          sessionId: SOLO_ID, sessionName: 'My expenses', sessionType: 'Solo', userId: uid, createdDate: Date.now(), roommates: [SOLO_NAME],
+        }, { merge: true }).catch(e => {
+          console.warn('Could not create the private space', e);
+          expectedGroups.current.delete(SOLO_ID);
+          setActiveSessionId(prev => (prev === SOLO_ID ? lastGroup.current : prev));
+          showMessage({ title: 'Could not switch', message: 'Please try again in a moment.', variant: 'error' });
+        });
+      }
+      openGroup(SOLO_ID);
+      return;
+    }
+    if (group) setActiveSessionId(group.sessionId);
+    else if (!own.synced || !joined.synced) showMessage({ title: 'Your groups are still loading', message: 'Check your internet connection and try again.', variant: 'info' });
+    else if (!creatingSessionRef.current) {
+      creatingSessionRef.current = true;
+      insertSession('My group', 'Personal').finally(() => { creatingSessionRef.current = false; });
+    }
+  }, [group, insertSession, joined.synced, openGroup, own.list, own.synced, showMessage, solo, uid]);
+
+  // Nothing is shared in "Just me" mode, so these two screens do not exist there.
+  useEffect(() => {
+    if (solo && (activeTab === 'pool' || activeTab === 'balances')) setActiveTab('home');
+  }, [activeTab, solo]);
+
   const getAllSessions = useCallback(() => sessions, [sessions]);
   const getExpensesBySession = useCallback((sessionId: string) => expenses.filter(e => e.sessionId === sessionId), [expenses]);
 
@@ -403,7 +432,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       // If deleting the active session, switch to another one when listener updates
       if (activeSessionId === sessionId) {
-        const fallback = sessions.find(s => s.sessionId !== sessionId)?.sessionId || null;
+        const fallback = sessions.find(s => s.sessionId !== sessionId && s.sessionId !== SOLO_ID)?.sessionId || null;
         setActiveSessionId(fallback);
         if (fallback) {
           await AsyncStorage.setItem(`mates:user:${user.uid}:activeSessionId`, fallback);
@@ -546,6 +575,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveSessionId,
     activeOwnerId,
     isGroupOwner,
+    solo,
+    setSolo,
+    groupName,
+    monthTotals,
     members,
     openGroup,
     insertSession,
@@ -570,6 +603,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     activeSessionId,
     activeOwnerId,
     isGroupOwner,
+    solo,
+    setSolo,
+    groupName,
+    monthTotals,
     members,
     openGroup,
     insertSession,

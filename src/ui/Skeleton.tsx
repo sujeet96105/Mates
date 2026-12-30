@@ -31,8 +31,7 @@ const lines = (n: number, round?: boolean) => Array.from({ length: n }, (_, i) =
 
 const SHAPES: Record<TabId, React.ReactNode> = {
   home: <>
-    <Bone w="50%" h={22} />
-    <Bone w="100%" h={104} r={20} />
+    <Bone w="100%" h={190} r={22} />
     <Card><Bone w="45%" h={16} />{lines(3)}</Card>
     <Card>{lines(1)}</Card>
     <Card>{lines(1)}</Card>

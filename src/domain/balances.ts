@@ -61,6 +61,42 @@ export function getParticipants(expense: Expense, friends: string[]): string[] {
   return Array.from(new Set([payer, ...others]));
 }
 
+function forEachSplit(expenses: Expense[], friends: string[], visit: (names: string[], amount: number, shares: number[]) => void) {
+  dedupeExpenses(expenses).forEach((expense) => {
+    if (isPoolExpense(expense)) return; // settled through the pool, not between people
+    const amountPaise = toPaise(expense.amount);
+    if (!Number.isFinite(amountPaise) || amountPaise <= 0) return;
+    const participants = getParticipants(expense, friends);
+    if (participants.length === 0) return;
+
+    visit(participants, amountPaise, splitPaise(amountPaise, participants.length));
+  });
+}
+
+// Offset only reciprocal shares between the same two people.
+export function directSettlements(expenses: Expense[], friends: string[]): SettlementItem[] {
+  const pairs = new Map<string, { first: string; second: string; net: number }>();
+  forEachSplit(expenses, friends, (names, _, shares) => {
+    const payer = names[0];
+    for (let i = 1; i < names.length; i++) {
+      const debtor = names[i];
+      const [first, second] = debtor < payer ? [debtor, payer] : [payer, debtor];
+      const key = JSON.stringify([first, second]);
+      const pair = pairs.get(key) ?? { first, second, net: 0 };
+      pair.net += debtor === first ? shares[i] : -shares[i];
+      pairs.set(key, pair);
+    }
+  });
+  const rows: { key: string; from: string; to: string; amount: number }[] = [];
+  pairs.forEach(({ first, second, net }, key) => {
+    if (net) rows.push({
+      key, from: net > 0 ? first : second, to: net > 0 ? second : first,
+      amount: fromPaise(Math.abs(net)),
+    });
+  });
+  return rows.sort((a, b) => a.to.localeCompare(b.to) || a.from.localeCompare(b.from));
+}
+
 /**
  * Computes paid / owes / balance per person.
  * Each expense is split equally among the payer plus `splitWith`.
@@ -75,18 +111,13 @@ export function computeBalances(expenses: Expense[], friends: string[]): Summary
   const add = (map: Map<string, number>, name: string, paise: number) =>
     map.set(name, (map.get(name) ?? 0) + paise);
 
-  dedupeExpenses(expenses).forEach((expense) => {
-    if (isPoolExpense(expense)) return; // settled through the pool, not between people
-    const amountPaise = toPaise(expense.amount);
-    if (!Number.isFinite(amountPaise) || amountPaise <= 0) return;
-    const participants = getParticipants(expense, friends);
-    if (participants.length === 0) return;
-
-    add(paid, participants[0], amountPaise); // participants[0] is the payer
-    splitPaise(amountPaise, participants.length).forEach((share, i) => add(owes, participants[i], share));
+  forEachSplit(expenses, friends, (participants, amountPaise, shares) => {
+    add(paid, participants[0], amountPaise);
+    shares.forEach((share, i) => add(owes, participants[i], share));
   });
 
-  const result: SummaryData = {};
+  // No prototype: a person may be called "constructor" or "__proto__".
+  const result: SummaryData = Object.create(null);
   const build = (name: string): Balance => {
     const p = paid.get(name) ?? 0;
     const o = owes.get(name) ?? 0;

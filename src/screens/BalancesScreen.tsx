@@ -5,14 +5,17 @@ import NativeAdCard from '../ui/NativeAdCard';
 import { ANDROID_NATIVE_AD_UNIT_ID_SETTLEMENTS, IOS_NATIVE_AD_UNIT_ID_SETTLEMENTS } from '../config/ads';
 import { useGroupMoney } from '../state/GroupMoneyProvider';
 import { formatMoney } from '../domain/money';
-import { Avatar, Card, Empty, Row, Screen, Txt } from '../ui/kit';
+import { Avatar, Card, Empty, Row, Screen, Segments, Txt } from '../ui/kit';
+import { computeSettlements } from '../domain/balances';
 import { useNav } from './nav';
 
 const BalancesScreen: React.FC = () => {
   const { summaryData, settlements, friends } = useAppState();
   const { poolEnabled } = useGroupMoney();
   const { openGroup } = useNav();
-  const payments = settlements.filter(x => 'from' in x) as { key: string; from: string; to: string; amount: number }[];
+  const [mode, setMode] = React.useState('direct');
+  const rows = mode === 'direct' ? settlements : computeSettlements(summaryData);
+  const payments = rows.filter(x => 'from' in x) as { key: string; from: string; to: string; amount: number }[];
 
   if (friends.length === 0 && Object.keys(summaryData).length === 0) {
     return <Screen><Empty icon="scale" title="Nothing to settle yet" text="Add friends and expenses to see who pays whom." action="Add friends" onAction={openGroup} /></Screen>;
@@ -22,6 +25,12 @@ const BalancesScreen: React.FC = () => {
     <Screen>
       <Card>
         <Txt bold size={16}>Who pays whom</Txt>
+        <View style={s.top}>
+          <Segments items={[{ id: 'direct', label: 'By payer' }, { id: 'net', label: 'Simplified' }]} value={mode} onChange={setMode} />
+        </View>
+        <Txt size={13} tone="soft" style={s.top}>
+          {mode === 'direct' ? 'Only amounts between the same two people are offset.' : 'Payments are adjusted across the whole group.'} Use one list only.
+        </Txt>
         {payments.length === 0 ? <Txt tone="success" bold style={s.top}>Everyone is settled ✓</Txt> : payments.map(p => (
           <Row key={p.key} divider>
             <Avatar name={p.from} />
@@ -34,6 +43,7 @@ const BalancesScreen: React.FC = () => {
 
       <Card>
         <Txt bold size={16}>Each person</Txt>
+        <Txt size={13} tone="soft">Net balance after all payments and shares</Txt>
         {Object.entries(summaryData).map(([name, b]) => (
           <Row key={name} divider>
             <Avatar name={name} />

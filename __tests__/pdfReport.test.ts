@@ -20,6 +20,13 @@ it('shows the total, the result per person and how each expense is shared, but n
   expect(t).not.toContain('Borrowed money');
 });
 
+it('shows only the money, nothing about sharing, for one person', () => {
+  const t = text(data({ groupName: 'My expenses', friends: ['Me'], expenses: [expense(1, { paidBy: 'Me', splitWith: ['Me'] })], solo: true }));
+  expect(t).toContain('Total spent ₹300');
+  expect(t).toContain('Milk');
+  expect(t).not.toMatch(/Paid by|Shared by|Each person|People|Only Me/);
+});
+
 it('counts an expense stored twice only once', () => {
   expect(text(data({ expenses: [expense(1), expense(1)] }))).toContain('Total spent ₹300');
 });

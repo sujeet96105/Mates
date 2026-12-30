@@ -4,6 +4,7 @@ import { useAuth } from '../state/AuthProvider';
 import { useAppState } from '../state/AppStateProvider';
 import { useAppMessage } from '../ui/AppMessage';
 import { useTheme } from '../theme/useTheme';
+import { SOLO_ID } from '../domain/types';
 import { useSharing } from '../state/SharingProvider';
 import { InviteCards } from './InviteCards';
 import { Avatar, Btn, Card, Chip, Chips, ErrorText, Field, FullPage, IconBtn, Label, Row, Screen, Sheet, Txt } from '../ui/kit';
@@ -31,7 +32,7 @@ export const GroupPage: React.FC<{ visible: boolean; onClose: () => void }> = ({
   }, [visible]);
 
   const current = sessions.find(x => x.sessionId === activeSessionId);
-  const ordered = [...sessions].sort((a, b) => b.createdDate - a.createdDate);
+  const ordered = sessions.filter(x => x.sessionId !== SOLO_ID).sort((a, b) => b.createdDate - a.createdDate);
 
   const add = () => {
     const error = addFriend(friend);

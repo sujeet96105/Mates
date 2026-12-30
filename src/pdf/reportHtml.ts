@@ -17,6 +17,8 @@ export interface ReportData {
   loans: Loan[];
   /** YYYY-MM-DD */
   today: string;
+  /** One person's own expenses: nothing about paying or sharing is shown. */
+  solo?: boolean;
 }
 
 /** Names and descriptions are typed by people, also by other members: never put them in as HTML. */
@@ -64,7 +66,7 @@ function whereItWent(expenses: Expense[], total: number) {
 
 function poolCard(p: PoolMonth) {
   const members = p.members.filter(m => m.contributed || m.used);
-  return `<div class="card pool"><h3>${monthLabel(p.month)}</h3>
+  return `<div class="card pool"><h3>${esc(monthLabel(p.month))}</h3>
     <div class="trio"><div><small>Collected</small><b>${money(p.contributed)}</b></div><div><small>Spent</small><b>${money(p.spent)}</b></div>
       <div class="${p.shortage ? 'bad' : 'good'}"><small>${p.shortage ? 'Short by' : 'Left'}</small><b>${money(p.shortage || p.left)}</b></div></div>
     <table><thead><tr><th>Name</th><th class="r">Gave</th><th class="r">Used</th><th class="r">${p.shortage ? 'Still to add' : 'Gets back'}</th></tr></thead>
@@ -80,9 +82,9 @@ function pool(expenses: Expense[], contributions: Contribution[], friends: strin
   return section('Common pool', 'Money everyone put together. What is left at the end of a month is given back equally to those who gave.', cards.map(poolCard).join(''));
 }
 
-function borrowed(loans: Loan[]) {
+function borrowed(loans: Loan[], solo?: boolean) {
   if (loans.length === 0) return '';
-  return section('Borrowed money', 'Kept apart from shared expenses.', `<table>
+  return section('Borrowed money', solo ? 'Not counted in the total above.' : 'Kept apart from shared expenses.', `<table>
     <thead><tr><th>Date</th><th>Who borrowed</th><th class="r">Amount</th><th class="r">Returned</th><th class="r">Still to return</th></tr></thead>
     <tbody>${sortLoans(loans).map(l => `<tr><td class="nw">${fullDate(l.date)}</td>
       <td><b>${esc(l.borrower)}</b> from <b>${esc(l.lender)}</b>${l.note ? `<small>${esc(l.note)}</small>` : ''}</td>
@@ -99,22 +101,22 @@ function sharedBy(e: Expense, friends: string[]) {
   return people.length === 1 ? names : `${names}<small>${paise % people.length ? 'about ' : ''}${money(paise / people.length / 100)} each</small>`;
 }
 
-function allExpenses(expenses: Expense[], friends: string[]) {
+function allExpenses(expenses: Expense[], friends: string[], solo?: boolean) {
   const months = new Map<string, Expense[]>();
   expenses.forEach(e => {
     const key = monthOf(e.date) ?? '';
     months.set(key, [...(months.get(key) ?? []), e]);
   });
   return section('All expenses', 'Newest first.', [...months].map(([month, list]) => `<table class="list">
-    <colgroup><col style="width:62px"><col><col style="width:105px"><col style="width:165px"><col style="width:104px"></colgroup>
-    <thead><tr class="month"><th colspan="4">${month ? monthLabel(month) : 'No date'}</th><th class="r">${money(sumPaise(list) / 100)}</th></tr>
-      <tr><th>Date</th><th>What for</th><th>Paid by</th><th>Shared by</th><th class="r">Amount</th></tr></thead>
+    <colgroup><col style="width:62px"><col>${solo ? '' : '<col style="width:105px"><col style="width:165px">'}<col style="width:104px"></colgroup>
+    <thead><tr class="month"><th colspan="${solo ? 2 : 4}">${month ? monthLabel(month) : 'No date'}</th><th class="r">${money(sumPaise(list) / 100)}</th></tr>
+      <tr><th>Date</th><th>What for</th>${solo ? '' : '<th>Paid by</th><th>Shared by</th>'}<th class="r">Amount</th></tr></thead>
     <tbody>${list.map(e => `<tr><td class="nw">${dayMonth(e.date)}</td>
       <td><b>${esc(e.description)}</b><small>${categoryEmoji(e.category)} ${esc(e.category || 'Other')}</small></td>
-      <td>${esc(e.paidBy)}</td><td>${sharedBy(e, friends)}</td><td class="r"><b>${money((toPaise(e.amount) || 0) / 100)}</b></td></tr>`).join('')}</tbody></table>`).join(''));
+      ${solo ? '' : `<td>${esc(e.paidBy)}</td><td>${sharedBy(e, friends)}</td>`}<td class="r"><b>${money((toPaise(e.amount) || 0) / 100)}</b></td></tr>`).join('')}</tbody></table>`).join(''));
 }
 
-export function buildReportHtml({ groupName, friends, expenses: raw, contributions, loans, today }: ReportData): string {
+export function buildReportHtml({ groupName, friends, expenses: raw, contributions, loans, today, solo }: ReportData): string {
   const expenses = dedupeExpenses(raw).sort(byNewest);
   const total = sumPaise(expenses);
   const dates = expenses.map(e => normalizeDateKey(e.date)).filter((d): d is string => !!d).sort();
@@ -129,13 +131,13 @@ export function buildReportHtml({ groupName, friends, expenses: raw, contributio
       <h1>${esc(groupName)}</h1>
       <p>${first === last ? first : `${first} to ${last}`}</p>
       <div class="facts"><div class="main"><small>Total spent</small><b>${money(total / 100)}</b></div>
-        <div><small>Expenses</small><b>${expenses.length}</b></div><div><small>People</small><b>${people}</b></div></div>
+        <div><small>Expenses</small><b>${expenses.length}</b></div>${solo ? '' : `<div><small>People</small><b>${people}</b></div>`}</div>
     </header>
-    ${eachPerson(expenses, friends, hasPool)}
+    ${solo ? '' : eachPerson(expenses, friends, hasPool)}
     ${whereItWent(expenses, total)}
     ${pool(expenses, contributions, friends)}
-    ${borrowed(loans)}
-    ${allExpenses(expenses, friends)}
+    ${borrowed(loans, solo)}
+    ${allExpenses(expenses, friends, solo)}
   </body></html>`;
 }
 

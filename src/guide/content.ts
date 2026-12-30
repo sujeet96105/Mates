@@ -10,13 +10,28 @@ export interface GuideTopic {
   icon: IconName;
   /** Where the "Open" button goes. */
   open?: TabId | 'group' | 'add' | 'profile';
+  /** About sharing with friends: left out in "Just me" mode. */
+  shared?: boolean;
   en: GuideText;
   hi: GuideText;
 }
 
 export const GUIDE: GuideTopic[] = [
   {
-    id: 'group', icon: 'users', open: 'group',
+    id: 'solo', icon: 'user', open: 'home',
+    en: {
+      title: 'Track only your own expenses', what: 'Use the app alone. Nothing is split and only you can see it.',
+      steps: ['On Home, tap the My expenses card behind the group card.', 'Tap Add expense and enter the amount. You can also write what it was for.', 'Open Expenses, then Insights, to see where your money goes.', 'Tap the group card behind it to go back to your group.'],
+      note: 'Your own expenses and your group expenses are kept apart. Switching never deletes or mixes anything.',
+    },
+    hi: {
+      title: 'सिर्फ़ अपना खर्च लिखें', what: 'ऐप अकेले इस्तेमाल करें। कुछ बँटता नहीं और इसे सिर्फ़ आप देख सकते हैं।',
+      steps: ['Home पर ग्रुप वाले कार्ड के पीछे My expenses कार्ड दबाएँ।', 'Add expense दबाएँ और रकम लिखें। चाहें तो किस चीज़ का खर्च था, वह भी लिखें।', 'पैसा कहाँ जा रहा है, यह देखने के लिए Expenses में Insights खोलें।', 'ग्रुप में वापस जाने के लिए पीछे वाला ग्रुप कार्ड दबाएँ।'],
+      note: 'आपका अपना खर्च और ग्रुप का खर्च अलग-अलग रहते हैं। बदलने से कुछ भी डिलीट या मिक्स नहीं होता।',
+    },
+  },
+  {
+    id: 'group', icon: 'users', open: 'group', shared: true,
     en: {
       title: 'Groups and friends', what: 'A group is the people who share bills, such as your flat or a trip.',
       steps: ['Tap the group name at the top.', 'Type a name and tap Add. Add yourself too.', 'To make another group, tap Create new group.', 'Tap Open to switch to another group.'],
@@ -29,7 +44,7 @@ export const GUIDE: GuideTopic[] = [
     },
   },
   {
-    id: 'invite', icon: 'users', open: 'group',
+    id: 'invite', icon: 'users', open: 'group', shared: true,
     en: {
       title: 'Invite friends by email', what: 'Your friend opens the same group on their own phone.',
       steps: ['Tap the group name at the top.', 'Tap Invite next to your friend\'s name.', 'Enter their Gmail and tap Write invitation email. Then tap Send in your mail app.', 'Your friend installs Bill Buddy, signs in with that same email and taps Join on Home.'],
@@ -43,11 +58,11 @@ export const GUIDE: GuideTopic[] = [
   },
   {
     id: 'home', icon: 'home', open: 'home',
-    en: { title: 'Home', what: 'A quick look at this month.', steps: ['The coloured card shows the money left in the pool, or this month\'s spending if you have no pool.', 'Recent expenses are listed below it.', 'Tap any card to open that section.'] },
-    hi: { title: 'Home', what: 'इस महीने का पूरा हाल एक नज़र में।', steps: ['रंगीन कार्ड में पूल का बचा पैसा दिखता है। पूल न हो तो इस महीने का खर्च दिखता है।', 'उसके नीचे हाल के खर्च दिखते हैं।', 'किसी भी कार्ड पर टैप करके वह हिस्सा खोलें।'] },
+    en: { title: 'Home', what: 'A quick look at this month.', steps: ['The front card shows the money left in the pool, or this month\'s spending if you have no pool.', 'Recent expenses are listed below it.', 'Tap See all or any card below it to open that section.'] },
+    hi: { title: 'Home', what: 'इस महीने का पूरा हाल एक नज़र में।', steps: ['आगे वाले कार्ड में पूल का बचा पैसा दिखता है। पूल न हो तो इस महीने का खर्च दिखता है।', 'उसके नीचे हाल के खर्च दिखते हैं।', 'See all या नीचे के किसी कार्ड पर टैप करके वह हिस्सा खोलें।'] },
   },
   {
-    id: 'add', icon: 'plus', open: 'add',
+    id: 'add', icon: 'plus', open: 'add', shared: true,
     en: {
       title: 'Add an expense', what: 'Write down what was spent. The app splits it equally.',
       steps: ['Tap Add expense.', 'Enter the amount and what it was for.', 'Choose who paid: a friend, or Common Pool.', 'Under Split between, remove anyone who was not part of it.', 'Tap Save expense.'],
@@ -65,7 +80,7 @@ export const GUIDE: GuideTopic[] = [
     hi: { title: 'खर्च और Insights', what: 'सारे खर्च देखें, खोजें और PDF बनाएँ।', steps: ['खर्च ढूँढने के लिए सर्च या फ़िल्टर बटन का इस्तेमाल करें।', 'हर व्यक्ति का हिस्सा देखने या खर्च हटाने के लिए उस पर टैप करें।', 'Insights बताता है कि सबसे ज़्यादा पैसा किस चीज़ पर गया।', 'सूची के अंत में Export PDF से पूरा हिसाब Downloads में सेव होता है।'] },
   },
   {
-    id: 'pool', icon: 'wallet', open: 'pool',
+    id: 'pool', icon: 'wallet', open: 'pool', shared: true,
     en: {
       title: 'Common pool', what: 'Everyone puts money together each month, and shared expenses are paid from it.',
       steps: ['Tap Start common pool.', 'Tap Add money to pool, enter the amount from each person and choose who gave it.', 'When you add an expense, keep Common Pool under Who paid. The money is cut from the pool.', 'The Pool screen shows how much each person gave and used.', 'At month end, return what is left and tap Return money and close month.'],
@@ -78,9 +93,9 @@ export const GUIDE: GuideTopic[] = [
     },
   },
   {
-    id: 'balances', icon: 'scale', open: 'balances',
-    en: { title: 'Balances', what: 'Shows who has to pay whom.', steps: ['Who pays whom lists the fewest payments needed to settle.', 'Each person shows what they paid and what their share is.'], note: 'Only expenses paid from someone\'s own pocket count here. Pool expenses are already paid.' },
-    hi: { title: 'Balances', what: 'किसे किसको कितने पैसे देने हैं, यह दिखाता है।', steps: ['Who pays whom में हिसाब बराबर करने के लिए सबसे कम भुगतान दिखते हैं।', 'Each person में दिखता है कि किसने कितना दिया और उसका हिस्सा कितना है।'], note: 'यहाँ सिर्फ़ वे खर्च गिने जाते हैं जो किसी ने अपनी जेब से दिए। पूल के खर्च पहले ही चुकाए जा चुके होते हैं।' },
+    id: 'balances', icon: 'scale', open: 'balances', shared: true,
+    en: { title: 'Balances', what: 'Shows who has to pay whom.', steps: ['By payer shows what each pair owes. Simplified adjusts across the group. Pay using only one list.', 'Each person shows what they paid and what their share is.'], note: 'Only expenses paid from someone\'s own pocket count here. Pool expenses are already paid.' },
+    hi: { title: 'Balances', what: 'किसे किसको कितने पैसे देने हैं, यह दिखाता है।', steps: ['By payer में हर जोड़ी का हिसाब है। Simplified में पूरे ग्रुप का हिसाब जुड़ता है। भुगतान सिर्फ़ एक सूची के अनुसार करें।', 'Each person में दिखता है कि किसने कितना दिया और उसका हिस्सा कितना है।'], note: 'यहाँ सिर्फ़ वे खर्च गिने जाते हैं जो किसी ने अपनी जेब से दिए। पूल के खर्च पहले ही चुकाए जा चुके होते हैं।' },
   },
   {
     id: 'borrow', icon: 'handshake', open: 'borrow',
@@ -101,6 +116,7 @@ export const GUIDE: GuideTopic[] = [
 
 export const TOUR: { icon: IconName; en: string; hi: string; enText: string; hiText: string }[] = [
   { icon: 'users', en: 'Split bills with friends', hi: 'दोस्तों के साथ खर्च बाँटें', enText: 'Add your friends once. Then enter an expense and the app splits it equally.', hiText: 'दोस्तों को एक बार जोड़ें। फिर खर्च लिखें, ऐप उसे बराबर बाँट देगा।' },
+  { icon: 'user', en: 'Or track only your own', hi: 'या सिर्फ़ अपना खर्च लिखें', enText: 'Tap the My expenses card on Home. Nothing is split and only you can see it.', hiText: 'Home पर My expenses कार्ड दबाएँ। कुछ बँटता नहीं और इसे सिर्फ़ आप देखते हैं।' },
   { icon: 'wallet', en: 'Keep a common pool', hi: 'Common Pool रखें', enText: 'Put money together each month. Expenses are cut from it, and what is left is returned equally.', hiText: 'हर महीने साथ में पैसे जमा करें। खर्च उसी में से कटेगा और बचा पैसा बराबर लौटेगा।' },
   { icon: 'handshake', en: 'Remember borrowed money', hi: 'उधार याद रखें', enText: 'Note who borrowed from whom, and mark it when the money comes back.', hiText: 'किसने किससे उधार लिया, लिखें और पैसे वापस मिलने पर निशान लगाएँ।' },
   { icon: 'help', en: 'Help is always there', hi: 'मदद हमेशा पास है', enText: 'Tap the ? at the top of any screen to see what it does.', hiText: 'किसी भी स्क्रीन पर ऊपर ? दबाएँ और जानें कि वह क्या करती है।' },

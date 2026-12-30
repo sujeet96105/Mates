@@ -1,4 +1,4 @@
-import { computeBalances, computeSettlements, dedupeExpenses, splitPaise } from '../src/domain/balances';
+import { computeBalances, computeSettlements, dedupeExpenses, directSettlements, splitPaise } from '../src/domain/balances';
 import type { Expense } from '../src/domain/types';
 
 const exp = (over: Partial<Expense>): Expense => ({
@@ -14,6 +14,55 @@ const exp = (over: Partial<Expense>): Expense => ({
 
 const payments = (items: ReturnType<typeof computeSettlements>) =>
   items.filter((i): i is { key: string; from: string; to: string; amount: number } => 'from' in i);
+
+it.each([3, 5, 10, 25])('accounts for every pair in a group of %i', count => {
+  const friends = Array.from({ length: count }, (_, i) => 'Person ' + i);
+  // Everyone pays a different amount. Each pair should have exactly one net transfer.
+  const bills = friends.map((paidBy, i) => exp({
+    paidBy, amount: (i + 1) * count, splitWith: friends,
+  }));
+  const rows = payments(directSettlements(bills, friends));
+  expect(rows).toHaveLength(count * (count - 1) / 2);
+  const balances = computeBalances(bills, friends);
+  for (const [i, from] of friends.entries()) {
+    expect(balances[from].owes).toBe(count * (count + 1) / 2);
+    for (let j = i + 1; j < count; j++) {
+      expect(rows.find(r => r.from === from && r.to === friends[j])?.amount).toBe(j - i);
+    }
+  }
+});
+
+it('splits indivisible paise only among selected members and skips zero transfers', () => {
+  const friends = ['A', 'B', 'C', 'D', 'E'];
+  const bills = [exp({ amount: 100, paidBy: 'D', splitWith: ['D', 'C', 'E'] })];
+  const rows = payments(directSettlements(bills, friends));
+  expect(rows.map(({ from, to, amount }) => [from, to, amount])).toEqual([
+    ['C', 'D', 33.33], ['E', 'D', 33.33],
+  ]);
+  expect(computeBalances(bills, friends).D.owes).toBe(33.34);
+  expect(directSettlements(friends.map(paidBy => exp({ paidBy, amount: 50 })), friends)).toEqual([]);
+});
+
+it('shows both payers even when one owes more than they receive', () => {
+  const friends = ['Member A', 'Member B', 'Member C', 'Member D'];
+  const bills = [
+    exp({ paidBy: 'Member A', amount: 2400 }),
+    exp({ paidBy: 'Member B', amount: 350 }),
+    exp({ paidBy: 'Common Pool', amount: 500 }),
+    exp({ paidBy: 'Member A', amount: 1.01, splitWith: ['Member B', 'Member B'] }),
+  ];
+  const rows = payments(directSettlements([...bills, bills[0]], friends));
+  expect(rows).toHaveLength(5);
+  for (const from of friends.slice(2)) {
+    expect(rows).toContainEqual(expect.objectContaining({ from, to: 'Member B', amount: 87.5 }));
+    expect(rows).toContainEqual(expect.objectContaining({ from, to: 'Member A', amount: 600 }));
+  }
+  expect(rows).toContainEqual(expect.objectContaining({ from: 'Member B', to: 'Member A', amount: 513 }));
+  for (const [name, b] of Object.entries(computeBalances(bills, friends))) {
+    const net = rows.reduce((n, r) => n + (r.to === name ? 1 : r.from === name ? -1 : 0) * Math.round(r.amount * 100), 0);
+    expect(net).toBe(Math.round(b.balance * 100));
+  }
+});
 
 describe('computeBalances', () => {
   const friends = ['A', 'B', 'C'];

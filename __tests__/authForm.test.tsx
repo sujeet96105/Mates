@@ -40,8 +40,8 @@ it('checks the sign-up form and then says to check the email', async () => {
   type('Password', '123');
   await press('Create account');
   expect(mockAuth.register).not.toHaveBeenCalled();
-  type('Password', '123456');
+  type('Password', '12345678');
   await press('Create account');
-  expect(mockAuth.register).toHaveBeenCalledWith('aman@gmail.com', '123456', 'Aman');
+  expect(mockAuth.register).toHaveBeenCalledWith('aman@gmail.com', '12345678', 'Aman');
   expect(shown()).toContain('Check your email');
 });

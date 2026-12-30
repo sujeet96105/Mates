@@ -8,10 +8,20 @@ import { toPaise } from '../domain/balances';
 import { todayKey } from '../domain/dates';
 import { loanRemaining, loanRepaid, sortLoans, totalPending, type Loan } from '../domain/loans';
 import { cleanAmountInput, formatMoney } from '../domain/money';
+import { SOLO_NAME } from '../domain/types';
 import { DateField, dateLabel } from '../ui/DateField';
 import { AmountField, Avatar, Btn, Card, Chip, Chips, Empty, ErrorText, Field, IconBtn, Label, Row, Screen, Segments, Sheet, Txt } from '../ui/kit';
 
+/** In "Just me" mode the user is addressed as "you". */
+const describe = (l: Loan, solo: boolean) => {
+  const iBorrowed = solo && l.borrower === SOLO_NAME;
+  const to = solo && l.lender === SOLO_NAME ? 'you' : l.lender;
+  const from = iBorrowed ? 'You' : l.borrower;
+  return { from, to, other: iBorrowed ? l.lender : l.borrower, status: `${from} ${loanRemaining(l) > 0 ? `${iBorrowed ? 'have' : 'has'} to return to` : 'returned to'} ${to}` };
+};
+
 const BorrowScreen: React.FC = () => {
+  const { solo } = useAppState();
   const { colors } = useTheme();
   const { confirm } = useAppMessage();
   const { loans, removeLoan } = useGroupMoney();
@@ -24,22 +34,29 @@ const BorrowScreen: React.FC = () => {
 
   const remove = async (l: Loan) => {
     if (await confirm({
-      title: 'Delete this record?', message: `${l.borrower} borrowed ${formatMoney(l.amount)} from ${l.lender}.`,
+      title: 'Delete this record?', message: `${describe(l, solo).from} borrowed ${formatMoney(l.amount)} from ${describe(l, solo).to}.`,
       confirmLabel: 'Delete', destructive: true,
     })) removeLoan(l.id);
   };
 
   return (
     <Screen>
-      <Card>
-        <Txt tone="soft">Still to be returned</Txt>
-        <Txt bold size={34} lines={1}>{formatMoney(totalPending(loans))}</Txt>
-        <Txt size={13} tone="soft">Kept separate from shared expenses and the pool.</Txt>
-      </Card>
+      {solo ? (
+        <Card>
+          <Row style={s.between}><Txt tone="soft" style={s.flex}>You will get back</Txt><Txt bold size={22} tone="success">{formatMoney(totalPending(loans.filter(l => l.lender === SOLO_NAME)))}</Txt></Row>
+          <Row style={s.between} divider><Txt tone="soft" style={s.flex}>You have to return</Txt><Txt bold size={22} tone="error">{formatMoney(totalPending(loans.filter(l => l.borrower === SOLO_NAME)))}</Txt></Row>
+        </Card>
+      ) : (
+        <Card>
+          <Txt tone="soft">Still to be returned</Txt>
+          <Txt bold size={34} lines={1}>{formatMoney(totalPending(loans))}</Txt>
+          <Txt size={13} tone="soft">Kept separate from shared expenses and the pool.</Txt>
+        </Card>
+      )}
       <Btn icon="plus" title="Add borrowed money" onPress={() => setAdding(true)} />
 
       {loans.length === 0 ? (
-        <Empty icon="handshake" title="No records yet" text="When a friend borrows money, note it here so nobody forgets." />
+        <Empty icon="handshake" title="No records yet" text={solo ? 'When you lend or borrow money, note it here so you do not forget.' : 'When a friend borrows money, note it here so nobody forgets.'} />
       ) : <>
         <Segments value={view} onChange={setView} items={[{ id: 'pending', label: 'Pending' }, { id: 'done', label: 'Returned' }]} />
         {shown.length === 0 && (
@@ -51,9 +68,9 @@ const BorrowScreen: React.FC = () => {
           return (
             <Card key={l.id}>
               <Row>
-                <Avatar name={l.borrower} />
+                <Avatar name={describe(l, solo).other} />
                 <View style={s.flex}>
-                  <Txt bold>{l.borrower} {left > 0 ? 'has to return to' : 'returned to'} {l.lender}</Txt>
+                  <Txt bold>{describe(l, solo).status}</Txt>
                   <Txt size={13} tone="soft">{dateLabel(l.date)}{l.note ? ` · ${l.note}` : ''}</Txt>
                 </View>
                 <IconBtn icon="trash" label="Delete record" color={colors.error} onPress={() => remove(l)} />
@@ -137,6 +154,7 @@ const AddLoanSheet: React.FC<{ visible: boolean; onClose: () => void }> = ({ vis
 
 const RepaySheet: React.FC<{ loan: Loan | null; onClose: () => void }> = ({ loan, onClose }) => {
   const { addRepayment } = useGroupMoney();
+  const { solo } = useAppState();
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
   const left = loan ? loanRemaining(loan) : 0;
@@ -157,7 +175,7 @@ const RepaySheet: React.FC<{ loan: Loan | null; onClose: () => void }> = ({ loan
   return (
     <Sheet visible={!!loan} title="Money returned" onClose={onClose}
       footer={<><ErrorText text={error} /><Btn title="Save" onPress={save} /></>}>
-      <Txt tone="soft" style={s.lead}>{loan ? `${loan.borrower} to ${loan.lender}. ${formatMoney(left)} left. If only a part came back, change the amount.` : ''}</Txt>
+      <Txt tone="soft" style={s.lead}>{loan ? `${describe(loan, solo).from} to ${describe(loan, solo).to}. ${formatMoney(left)} left. If only a part came back, change the amount.` : ''}</Txt>
       <AmountField value={amount} onChangeText={t => { setAmount(cleanAmountInput(t)); setError(null); }} />
     </Sheet>
   );

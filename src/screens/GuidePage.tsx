@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../theme/useTheme';
 import { GUIDE, TOUR, type GuideLang, type GuideTopic } from '../guide/content';
+import { useAppState } from '../state/AppStateProvider';
 import { useLayout } from '../ui/layout';
 import { Icon } from '../ui/Icon';
 import { Btn, Card, FullPage, Row, Screen, Segments, Txt } from '../ui/kit';
@@ -29,8 +30,11 @@ export const GuidePage: React.FC<{
   const [expanded, setExpanded] = useState('');
   useEffect(() => { if (topic !== null) setExpanded(topic); }, [topic]);
 
+  const { solo } = useAppState();
+  const guide = solo ? GUIDE.filter(t => !t.shared) : GUIDE;
+
   // The topic the user asked about comes first, so it is visible without scrolling.
-  const topics = topic ? [...GUIDE].sort((a, b) => Number(b.id === topic) - Number(a.id === topic)) : GUIDE;
+  const topics = topic ? [...guide].sort((a, b) => Number(b.id === topic) - Number(a.id === topic)) : guide;
 
   return (
     <FullPage visible={topic !== null} title={lang === 'hi' ? 'गाइड' : 'Guide'} onClose={onClose}>
@@ -65,7 +69,7 @@ export const GuidePage: React.FC<{
   );
 };
 
-/** Four short slides shown once after the first start; can be skipped. */
+/** A few short slides shown once after the first start; can be skipped. */
 export const Tour: React.FC = () => {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();

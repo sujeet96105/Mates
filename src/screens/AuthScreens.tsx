@@ -48,7 +48,7 @@ export const AuthContainer: React.FC = () => {
     if (mode === 'register' && !name.trim()) return setError('Enter your name.');
     if (!isValidEmail(mail)) return setError('Enter a valid email address.');
     if (mode !== 'forgot' && !password) return setError('Enter your password.');
-    if (mode === 'register' && password.length < 6) return setError('Use at least 6 characters for the password.');
+    if (mode === 'register' && password.length < 8) return setError('Use at least 8 characters for the password.');
     setBusy(true);
     setError(null);
     const problem = mode === 'login' ? await login(mail, password)

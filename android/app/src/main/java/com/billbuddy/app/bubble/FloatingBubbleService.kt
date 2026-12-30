@@ -627,6 +627,13 @@ class FloatingBubbleService : Service() {
         populateSingleChoice(view.findViewById(R.id.paidByChipsContainer), payers, { it },
             { selectedPaidBy }, { selectedPaidBy = it })
         populateSplitWithChips(view.findViewById(R.id.splitWithChipsContainer), people)
+        // "Just me" mode: one person, so there is nothing to choose.
+        if (BubblePrefs.prefs(this).getString(BubblePrefs.KEY_SESSION_ID, null) == BubblePrefs.SOLO_ID) {
+            listOf(R.id.lblPaidBy, R.id.lblSplitWith).forEach { view.findViewById<View>(it)?.visibility = View.GONE }
+            listOf(R.id.paidByChipsContainer, R.id.splitWithChipsContainer).forEach {
+                (view.findViewById<View>(it)?.parent as? View)?.visibility = View.GONE
+            }
+        }
         populateSingleChoice(view.findViewById(R.id.categoryChipsContainer), categories, ::categoryLabel,
             { selectedCategory }, { selectedCategory = it })
 

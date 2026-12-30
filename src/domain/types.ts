@@ -3,6 +3,14 @@
 /** `paidBy` value for expenses paid from the group's common pool. Reserved: not usable as a friend's name. */
 export const POOL_NAME = 'Common Pool';
 
+/**
+ * "Just me" mode is a private group with a fixed document id, so it can never exist twice.
+ * The bubble (FloatingBubbleService.kt) knows this id too.
+ */
+export const SOLO_ID = 'solo';
+/** The only person in it. */
+export const SOLO_NAME = 'Me';
+
 export interface Expense {
   id?: number;
   description: string;

@@ -30,7 +30,7 @@ const PERIODS: { id: Period; label: string }[] = [
 const ExpensesScreen: React.FC = () => {
   const { colors } = useTheme();
   const { user } = useAuth();
-  const { expenses, friends, categories, handleRemoveExpense, isGroupOwner } = useAppState();
+  const { expenses, friends, categories, handleRemoveExpense, isGroupOwner, solo } = useAppState();
   const { confirm, showMessage } = useAppMessage();
   const { openAddExpense } = useNav();
   const { exportPdf, isExporting } = useExportPdf();
@@ -60,9 +60,9 @@ const ExpensesScreen: React.FC = () => {
     return dedupeExpenses(expenses).filter(e =>
       isDateInRange(e.date, start, end) &&
       (category === 'All' || e.category === category || (category === 'Other' && !categories.includes(e.category))) &&
-      (!q || `${e.description} ${e.paidBy} ${e.category}`.toLowerCase().includes(q)),
+      (!q || `${e.description} ${solo ? '' : e.paidBy} ${e.category}`.toLowerCase().includes(q)),
     ).sort(byNewest);
-  }, [categories, category, expenses, from, period, search, to]);
+  }, [categories, category, expenses, from, period, search, solo, to]);
 
   const stats = useMemo(() => {
     const byCategory = new Map<string, number>();
@@ -80,13 +80,13 @@ const ExpensesScreen: React.FC = () => {
 
   const clearAll = async () => {
     if (!(await confirm({
-      title: 'Delete all expenses?', message: `All ${expenses.length} expenses in this group will be deleted. You cannot undo this.`,
+      title: 'Delete all expenses?', message: `All ${expenses.length} ${solo ? 'of your own expenses' : 'expenses in this group'} will be deleted. You cannot undo this.`,
       confirmLabel: 'Delete all', destructive: true,
     }))) return;
     setClearing(true);
     try {
       await Promise.all(expenses.filter(e => e.firestoreId).map(e => deleteDoc(doc(db!, 'expenses', e.firestoreId!))));
-      showMessage({ title: 'Expenses deleted', message: 'The history of this group is empty.', variant: 'success' });
+      showMessage({ title: 'Expenses deleted', message: 'The history is now empty.', variant: 'success' });
     } catch {
       showMessage({ title: 'Not deleted', message: 'Some expenses could not be deleted. Please try again.', variant: 'error' });
     } finally {
@@ -135,7 +135,7 @@ const ExpensesScreen: React.FC = () => {
         renderItem={({ item }) => <Card style={s.item}><ExpenseRow expense={item} onPress={() => setOpen(item)} /></Card>}
         ListHeaderComponent={header}
         ListEmptyComponent={view === 'insights' ? insights : expenses.length === 0
-          ? <Empty icon="receipt" title="No expenses yet" text="Add the first one and the app splits it for you." action="Add expense" onAction={openAddExpense} />
+          ? <Empty icon="receipt" title="No expenses yet" text={solo ? 'Add the first one to see where your money goes.' : 'Add the first one and the app splits it for you.'} action="Add expense" onAction={openAddExpense} />
           : <Empty icon="search" title="Nothing found" text="Try another period, category or search." action="Show all" onAction={() => { setPeriod('all'); setCategory('All'); setSearch(''); }} />}
         ListFooterComponent={view === 'history' && expenses.length > 0 ? (
           <Row style={s.foot}>
@@ -167,9 +167,11 @@ const ExpensesScreen: React.FC = () => {
         {open && <>
           <Txt bold size={32}>{formatMoney(Number(open.amount))}</Txt>
           <Txt tone="soft">{categoryEmoji(open.category)} {open.category} · {dateLabel(open.date)}</Txt>
+          {!solo && <>
           <Txt tone="soft">Paid by {open.paidBy}</Txt>
           <Label>Split between {people.length}</Label>
           {people.map((p, i) => <Row key={p} style={[s.between, s.share]}><Txt>{p}</Txt><Txt bold>{formatMoney(shares[i] / 100)}</Txt></Row>)}
+          </>}
         </>}
       </Sheet>
     </>

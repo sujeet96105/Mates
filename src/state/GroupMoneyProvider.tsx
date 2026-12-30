@@ -5,6 +5,7 @@ import { useAppState } from './AppStateProvider';
 import { useAppMessage } from '../ui/AppMessage';
 import type { Contribution } from '../domain/pool';
 import type { Loan, Repayment } from '../domain/loans';
+import { cleanContributions, cleanLoans } from '../data/clean';
 import { groupRef } from '../data/sharing';
 import { todayKey } from '../domain/dates';
 
@@ -47,22 +48,11 @@ type Stored = Pick<GroupMoneyValue, 'poolEnabled' | 'contributions' | 'closedMon
 
 /** Reads pool and loan data from a group (session) document. Unknown shapes are ignored. */
 export function parseGroupMoney(data: any): Stored {
-  const values = (v: any): any[] => (v && typeof v === 'object' ? Object.values(v) : []);
   return {
     poolEnabled: data?.pool?.enabled === true,
-    contributions: values(data?.pool?.contributions)
-      .filter(c => c && c.id && c.name && c.month && Number(c.amount) > 0)
-      .sort((a, b) => b.createdAt - a.createdAt),
+    contributions: cleanContributions(data?.pool?.contributions).sort((a, b) => b.createdAt - a.createdAt),
     closedMonths: data?.pool?.closed ?? {},
-    loans: values(data?.loans)
-      .filter(l => l && l.id && l.borrower && l.lender && Number(l.amount) > 0)
-      .map(l => ({
-        ...l,
-        note: l.note ?? '',
-        date: l.date ?? '',
-        createdAt: l.createdAt ?? 0,
-        repayments: (values(l.repayments) as Repayment[]).sort((a, b) => a.createdAt - b.createdAt),
-      })),
+    loans: cleanLoans(data?.loans),
   };
 }
 

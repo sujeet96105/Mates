@@ -5,15 +5,16 @@ import { useGroupMoney } from '../state/GroupMoneyProvider';
 import { splitPaise, toPaise } from '../domain/balances';
 import { cleanAmountInput, formatMoney } from '../domain/money';
 import { todayKey } from '../domain/dates';
-import { POOL_NAME } from '../domain/types';
+import { POOL_NAME, SOLO_NAME } from '../domain/types';
 import { DateField } from '../ui/DateField';
 import { AmountField, Btn, Chip, Chips, Empty, ErrorText, Field, Label, Row, Sheet, Txt } from '../ui/kit';
 import { categoryEmoji } from '../domain/expenseList';
 import { useNav } from './nav';
 
 export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
-  const { friends, categories, addExpense, addCategory } = useAppState();
-  const { poolEnabled } = useGroupMoney();
+  const { friends: groupFriends, categories, addExpense, addCategory, solo, setSolo } = useAppState();
+  const friends = useMemo(() => (solo ? [SOLO_NAME] : groupFriends), [solo, groupFriends]);
+  const poolEnabled = useGroupMoney().poolEnabled && !solo;
   const { showMessage } = useAppMessage();
   const { openGroup } = useNav();
 
@@ -31,7 +32,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
   useEffect(() => {
     if (!visible) return;
     setAmount(''); setDescription(''); setNewCategory(null); setDate(todayKey()); setError(null); setSaving(false);
-    setPaidBy(poolEnabled ? POOL_NAME : '');
+    setPaidBy(solo ? SOLO_NAME : poolEnabled ? POOL_NAME : '');
     setSplit(friends);
     setCategory(categories[0] ?? 'Other');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -63,7 +64,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
     onClose();
     showMessage(result.pendingSync
       ? { title: 'Saved offline', message: 'It will sync when you are back online.', variant: 'info' }
-      : { title: 'Expense added', message: `${formatMoney(Number(amount))} split between ${people.length}.`, variant: 'success' });
+      : { title: 'Expense added', message: solo ? `${formatMoney(Number(amount))} in ${chosen}.` : `${formatMoney(Number(amount))} split between ${people.length}.`, variant: 'success' });
   };
 
   if (friends.length === 0) {
@@ -71,6 +72,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
       <Sheet visible={visible} title="Add expense" onClose={onClose}>
         <Empty icon="users" title="Add your friends first" text="Expenses are split between the people in your group."
           action="Add friends" onAction={() => { onClose(); openGroup(); }} />
+        <Btn kind="outline" icon="user" title="Track only my expenses" onPress={() => { onClose(); setSolo(true); }} style={{ marginTop: 12 }} />
       </Sheet>
     );
   }
@@ -86,6 +88,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
       <AmountField value={amount} onChangeText={t => { setAmount(cleanAmountInput(t)); setError(null); }} autoFocus />
       <Field label="What was it for?" placeholder="Vegetables, rent, movie" value={description} onChangeText={setDescription} maxLength={80} />
 
+      {!solo && <>
       <Label>Who paid?</Label>
       <Chips>
         {poolEnabled && <Chip label={POOL_NAME} selected={fromPool} onPress={() => setPaidBy(POOL_NAME)} />}
@@ -101,6 +104,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
         })}
       </Chips>
       {each > 0 && <Txt bold tone="primary" style={{ marginTop: 10 }}>{formatMoney(each)} each, {people.length} {people.length === 1 ? 'person' : 'people'}</Txt>}
+      </>}
 
       <Label>Category</Label>
       <Chips>

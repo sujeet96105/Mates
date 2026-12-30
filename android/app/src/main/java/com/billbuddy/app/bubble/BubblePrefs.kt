@@ -20,6 +20,9 @@ object BubblePrefs {
 
     /** `paidBy` value for expenses paid from the common pool; same as POOL_NAME in src/domain/types.ts. */
     const val POOL_NAME = "Common Pool"
+
+    /** Session id of the private "Just me" space; same as SOLO_ID in src/domain/types.ts. */
+    const val SOLO_ID = "solo"
     const val KEY_THEME_PRIMARY = "themePrimary"
     const val KEY_THEME_ACCENT = "themeAccent"
     const val KEY_THEME_DARK = "themeDark"

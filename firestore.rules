@@ -49,7 +49,7 @@ service cloud.firestore {
         return get(/databases/$(database)/documents/invites/$(groupId + '_' + request.auth.token.email.lower())).data;
       }
       function joins() {
-        return changed().hasOnly(['members'])
+        return groupId != 'solo' && changed().hasOnly(['members'])
           && memberChanges().affectedKeys().hasOnly([request.auth.uid])
           && memberChanges().addedKeys().hasOnly([request.auth.uid])
           && memberChanges().addedKeys().size() == 1
@@ -63,9 +63,17 @@ service cloud.firestore {
           && memberChanges().removedKeys().hasOnly([request.auth.uid])
           && memberChanges().removedKeys().size() == 1;
       }
+      // Not huge, so nobody can fill the group until it cannot be opened or saved any more.
+      function fits() {
+        let d = request.resource.data;
+        return d.get('roommates', []) is list && d.get('roommates', []).size() <= 100
+          && d.get('pool', {}) is map && d.get('loans', {}) is map
+          && d.get('pool', {}).get('contributions', {}).size() <= 3000
+          && d.get('loans', {}).size() <= 2000;
+      }
       // Members use the pool and borrowed-money records and can add friends, but not remove them.
       function edits() {
-        return isMemberOf(resource.data)
+        return isMemberOf(resource.data) && fits()
           && changed().hasOnly(['roommates', 'pool', 'loans', 'updatedAt'])
           && request.resource.data.get('roommates', []).hasAll(resource.data.get('roommates', []));
       }
@@ -74,11 +82,22 @@ service cloud.firestore {
     }
 
     match /invites/{inviteId} {
+      // The invited person sees these texts, so only short plain text from a verified account.
+      // 'solo' is the private "Just me" space, which is never shared.
+      function isShort(v) {
+        return v is string && v.size() > 0 && v.size() <= 200;
+      }
+      function validInvite() {
+        let d = request.resource.data;
+        return request.auth.token.email_verified == true
+          && d.keys().hasOnly(['groupId', 'groupName', 'ownerUid', 'ownerName', 'friendName', 'email', 'createdAt'])
+          && isShort(d.groupId) && d.groupId != 'solo' && isShort(d.groupName) && isShort(d.ownerName)
+          && isShort(d.friendName) && isShort(d.email) && d.createdAt is number
+          && inviteId == d.groupId + '_' + d.email;
+      }
       allow read, delete: if isUser(resource.data.ownerUid) || isEmail(resource.data.email);
-      allow create: if isUser(request.resource.data.ownerUid)
-        && inviteId == request.resource.data.groupId + '_' + request.resource.data.email;
-      allow update: if isUser(resource.data.ownerUid) && isUser(request.resource.data.ownerUid)
-        && inviteId == request.resource.data.groupId + '_' + request.resource.data.email;
+      allow create: if isUser(request.resource.data.ownerUid) && validInvite();
+      allow update: if isUser(resource.data.ownerUid) && isUser(request.resource.data.ownerUid) && validInvite();
     }
 
     match /expenses/{expenseId} {
@@ -88,7 +107,10 @@ service cloud.firestore {
             'splitWith', 'time', 'userId', 'firestoreId'])
           && d.amount is number && d.description is string && d.category is string
           && d.date is string && d.time is string && d.paidBy is string
-          && d.userId is string && d.splitWith is list;
+          && d.userId is string && d.splitWith is list && d.splitWith.size() <= 100
+          && d.amount > 0 && d.amount < 10000000000000
+          && d.description.size() <= 500 && d.category.size() <= 200 && d.paidBy.size() <= 200
+          && d.date.size() <= 40 && d.time.size() <= 40;
       }
       allow read: if isUser(resource.data.userId)
         || isGroupMember(resource.data.userId, resource.data.sessionId);

@@ -1,20 +1,22 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useAppState } from '../state/AppStateProvider';
-import { useAuth } from '../state/AuthProvider';
 import { useTheme } from '../theme/useTheme';
 import { useGroupMoney } from '../state/GroupMoneyProvider';
-import { dedupeExpenses, toPaise } from '../domain/balances';
+import { dedupeExpenses } from '../domain/balances';
 import { todayKey } from '../domain/dates';
 import { totalPending } from '../domain/loans';
 import { formatMoney } from '../domain/money';
-import { computePoolMonth, monthLabel, monthOf, shiftMonth } from '../domain/pool';
+import { computePoolMonth, monthLabel, shiftMonth } from '../domain/pool';
 import { Icon, type IconName } from '../ui/Icon';
 import { Btn, Card, Row, Screen, Txt } from '../ui/kit';
 import { byNewest } from '../domain/expenseList';
 import { ExpenseRow } from './ExpenseRow';
 import { InviteCards } from './InviteCards';
 import { useNav } from './nav';
+import { WalletCards } from './WalletCards';
+import { monthSpent } from '../state/useMonthSpent';
+import { ScreenSkeleton } from '../ui/Skeleton';
 
 /** Small progress bar used on the coloured card and on the Pool screen. */
 export const Bar: React.FC<{ part: number; color: string; track: string }> = ({ part, color, track }) => (
@@ -25,9 +27,9 @@ export const Bar: React.FC<{ part: number; color: string; track: string }> = ({ 
 
 const HomeScreen: React.FC = () => {
   const { colors } = useTheme();
-  const { user } = useAuth();
-  const { expenses, friends, settlements } = useAppState();
-  const { poolEnabled, contributions, closedMonths, loans } = useGroupMoney();
+  const { expenses, friends, settlements, solo, setSolo, isLoading, groupName, monthTotals } = useAppState();
+  const { contributions, closedMonths, loans, ...money } = useGroupMoney();
+  const poolEnabled = money.poolEnabled && !solo;
   const nav = useNav();
   const month = todayKey().slice(0, 7);
   const lastMonth = shiftMonth(month, -1);
@@ -35,15 +37,16 @@ const HomeScreen: React.FC = () => {
   const pool = useMemo(() => computePoolMonth(expenses, contributions, friends, month), [expenses, contributions, friends, month]);
   const lastPool = useMemo(() => computePoolMonth(expenses, contributions, friends, lastMonth), [expenses, contributions, friends, lastMonth]);
   const recent = useMemo(() => dedupeExpenses(expenses).sort(byNewest).slice(0, 4), [expenses]);
-  const monthSpent = useMemo(() => dedupeExpenses(expenses)
-    .filter(e => monthOf(e.date) === month)
-    .reduce((sum, e) => sum + (toPaise(e.amount) || 0), 0) / 100, [expenses, month]);
+  // Right after switching, the total is known before the list has arrived.
+  const counted = useMemo(() => monthSpent(expenses), [expenses]);
+  const spent = isLoading ? (solo ? monthTotals.solo : monthTotals.group) : counted;
 
   const payments = settlements.filter(x => 'from' in x) as { key: string; from: string; to: string; amount: number }[];
   const pending = totalPending(loans);
-  const firstName = user?.displayName?.split(' ')[0];
 
-  const steps = [
+  const steps = solo ? [
+    { done: expenses.length > 0, title: 'Add your first expense', text: 'Only the amount is needed', go: nav.openAddExpense },
+  ] : [
     { done: friends.length > 0, title: 'Add your friends', text: 'Everyone who shares the bills, you too', go: nav.openGroup },
     { done: poolEnabled, title: 'Start a common pool (optional)', text: 'If you all put money together each month', go: () => nav.goTo('pool') },
     { done: expenses.length > 0, title: 'Add your first expense', text: 'The app splits it for you', go: nav.openAddExpense },
@@ -59,17 +62,16 @@ const HomeScreen: React.FC = () => {
     </Card>
   );
 
+  if (spent === null) return <ScreenSkeleton tab="home" />;
+
   return (
     <Screen>
-      <Txt bold size={20}>Hello{firstName ? `, ${firstName}` : ''} 👋</Txt>
       <InviteCards />
 
-      <Card style={{ backgroundColor: colors.primaryDark, borderColor: colors.primaryDark }}
-        onPress={() => nav.goTo(poolEnabled ? 'pool' : 'expenses')} label={poolEnabled ? 'Open common pool' : 'Open expenses'}>
-        <Txt size={14} style={s.white}>
-          {poolEnabled ? (pool.shortage > 0 ? 'Pool is short this month' : 'Left in pool this month') : `Spent in ${monthLabel(month)}`}
-        </Txt>
-        <Txt bold size={34} style={s.white} lines={1}>{formatMoney(poolEnabled ? pool.shortage || pool.left : monthSpent)}</Txt>
+      <WalletCards solo={solo} groupName={groupName} soloSpent={solo ? spent : monthTotals.solo} groupSpent={solo ? monthTotals.group : spent}
+        label={!poolEnabled ? `Spent in ${monthLabel(month)}` : pool.shortage > 0 ? 'Pool is short this month' : 'Left in pool this month'}
+        amount={poolEnabled ? pool.shortage || pool.left : spent}
+        onSwitch={() => setSolo(!solo)} onOpenGroup={nav.openGroup}>
         {poolEnabled && <>
           <Bar part={pool.contributed ? pool.spent / pool.contributed : pool.spent ? 1 : 0} color="#FFFFFF" track="rgba(255,255,255,0.3)" />
           <Row style={s.between}>
@@ -77,9 +79,10 @@ const HomeScreen: React.FC = () => {
             <Txt size={13} style={s.white}>Collected {formatMoney(pool.contributed)}</Txt>
           </Row>
         </>}
-      </Card>
+      </WalletCards>
 
-      {steps.some((x, i) => i !== 1 && !x.done) && (
+      {!isLoading && <>
+      {steps.some((x, i) => (solo || i !== 1) && !x.done) && (
         <Card>
           <Txt bold size={16}>Get started</Txt>
           {steps.map((x, i) => (
@@ -107,11 +110,12 @@ const HomeScreen: React.FC = () => {
         </Card>
       )}
 
-      {link('scale', 'Who pays whom', payments.length === 0 ? 'Everyone is settled'
+      {!solo && link('scale', 'Who pays whom', payments.length === 0 ? 'Everyone is settled'
         : payments.length === 1 ? `${payments[0].from} pays ${payments[0].to} ${formatMoney(payments[0].amount)}`
         : `${payments.length} payments to settle`, () => nav.goTo('balances'))}
-      {link('handshake', 'Borrowed money', pending > 0 ? `${formatMoney(pending)} still to be returned` : 'Note who borrowed from whom', () => nav.goTo('borrow'))}
+      {link('handshake', 'Borrowed money', pending > 0 ? `${formatMoney(pending)} still to be returned` : solo ? 'Note what you lent or borrowed' : 'Note who borrowed from whom', () => nav.goTo('borrow'))}
       {link('help', 'How the app works', 'What each feature does', () => nav.openGuide())}
+      </>}
     </Screen>
   );
 };

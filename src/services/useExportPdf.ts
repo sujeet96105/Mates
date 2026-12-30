@@ -9,7 +9,7 @@ import { canSaveToDownloads, exportReport } from './pdfExport';
 
 /** Saves the open group's report (balances, pool, borrowed money, all expenses) as a PDF. */
 export function useExportPdf() {
-  const { expenses, friends, sessions, activeSessionId } = useAppState();
+  const { expenses, friends, sessions, activeSessionId, solo } = useAppState();
   const { contributions, loans } = useGroupMoney();
   const { showMessage } = useAppMessage();
   const [isExporting, setIsExporting] = useState(false);
@@ -22,7 +22,7 @@ export function useExportPdf() {
     }
     setIsExporting(true);
     try {
-      const path = await exportReport({ groupName, friends, expenses, contributions, loans, today: todayKey() });
+      const path = await exportReport({ groupName, friends, expenses, contributions, loans, today: todayKey(), solo });
       notifyPdfSaved(path).catch(() => {});
       showMessage({
         title: 'PDF saved', message: canSaveToDownloads ? 'Find it in your Downloads folder.' : 'Tap Open to see it.', variant: 'success', durationMs: 6000,
@@ -37,7 +37,7 @@ export function useExportPdf() {
     } finally {
       setIsExporting(false);
     }
-  }, [contributions, expenses, friends, groupName, loans, showMessage]);
+  }, [contributions, expenses, friends, groupName, loans, showMessage, solo]);
 
   return { exportPdf, isExporting };
 }

@@ -61,7 +61,7 @@ beforeEach(() => {
     addExpense: mockAddExpense, addCategory: jest.fn(), addFriend: jest.fn(() => null), handleRemoveExpense: jest.fn(),
     handleRemoveFriend: jest.fn(), insertSession: jest.fn(), deleteSession: jest.fn(), setActiveSessionId: jest.fn(),
   };
-  Object.assign(mockApp, { isGroupOwner: true, activeOwnerId: 'u1', members: {} });
+  Object.assign(mockApp, { isGroupOwner: true, activeOwnerId: 'u1', members: {}, solo: false, setSolo: jest.fn(), isLoading: false, groupName: 'Flat 302', monthTotals: { solo: 250, group: 17000 } });
   mockApp.sessions[0].userId = 'u1';
   mockSharing = {
     received: [], sent: [], invite: jest.fn(() => Promise.resolve(null)), openMail: jest.fn(),
@@ -119,6 +119,70 @@ it('keeps a paying friend in the split', async () => {
   await press('Rahul'); // first match is "Who paid?"
   await press('Save expense');
   expect(mockAddExpense).toHaveBeenCalledWith(expect.objectContaining({ paidBy: 'Rahul', splitWith: ['Rahul'] }));
+});
+
+describe('just me mode', () => {
+  beforeEach(() => {
+    Object.assign(mockApp, {
+      solo: true, friends: ['Me'], activeSessionId: 'solo',
+      expenses: [{ firestoreId: 'e1', id: 1, description: 'Lunch', amount: 120, paidBy: 'Me', splitWith: ['Me'], date: todayKey(), time: '', category: 'Groceries', createdAt: 1 }],
+    });
+    mockMoney.poolEnabled = false;
+  });
+
+  it('adds an expense with only an amount', async () => {
+    await show(<AddExpenseSheet visible onClose={jest.fn()} />);
+    expect(texts()).not.toMatch(/Who paid|Split between/);
+    await type('Amount in rupees', '80');
+    await press('Save expense');
+    expect(mockAddExpense).toHaveBeenCalledWith(expect.objectContaining({ amount: '80', paidBy: 'Me', splitWith: ['Me'], description: 'Groceries' }));
+  });
+
+  it('brings the other card to the front from both sides', async () => {
+    await show(<HomeScreen />);
+    await press('Switch to Flat 302, ₹17,000 spent this month');
+    expect(mockApp.setSolo).toHaveBeenLastCalledWith(false);
+    act(() => tree.unmount());
+    Object.assign(mockApp, { solo: false, isLoading: true, expenses: [] }); // just switched: total first, list later
+    await show(<HomeScreen />);
+    expect(texts()).toContain('₹17,000');
+    expect(texts()).not.toContain('Get started');
+    await press('Switch to My expenses, ₹250 spent this month');
+    expect(mockApp.setSolo).toHaveBeenLastCalledWith(true);
+  });
+
+  it('shows nothing about friends on Home, Expenses and the guide', async () => {
+    await show(<HomeScreen />);
+    expect(texts()).toContain('₹120');
+    expect(texts()).not.toMatch(/Who pays whom|Add your friends|Me paid/);
+    act(() => tree.unmount());
+    await show(<ExpensesScreen />);
+    expect(texts()).toContain('Lunch');
+    expect(texts()).not.toContain('Me paid');
+    act(() => tree.unmount());
+    await show(<GuidePage topic="" onClose={jest.fn()} onOpen={jest.fn()} />);
+    expect(texts()).not.toContain('Common pool');
+  });
+
+  it('shows lent and borrowed money from the user\'s side', async () => {
+    const loan = { note: '', date: todayKey(), createdAt: 1, repayments: [] };
+    mockMoney.loans = [{ ...loan, id: 'a', borrower: 'Ravi', lender: 'Me', amount: 500 }, { ...loan, id: 'b', borrower: 'Me', lender: 'Neha', amount: 200 }];
+    await show(<BorrowScreen />);
+    expect(texts()).toContain('Ravi has to return to you');
+    expect(texts()).toContain('You have to return to Neha');
+    expect(texts()).toMatch(/You will get back\n₹500\nYou have to return\n₹200/);
+  });
+});
+
+it('offers just me mode when the group has no friends, and hides that space from the group list', async () => {
+  Object.assign(mockApp, { friends: [], setSolo: jest.fn() });
+  await show(<AddExpenseSheet visible onClose={jest.fn()} />);
+  await press('Track only my expenses');
+  expect(mockApp.setSolo).toHaveBeenCalledWith(true);
+  act(() => tree.unmount());
+  mockApp.sessions.push({ sessionId: 'solo', sessionName: 'My expenses', sessionType: 'Solo', createdDate: 2, userId: 'u1' });
+  await show(<GroupPage visible onClose={jest.fn()} />);
+  expect(texts()).not.toContain('My expenses');
 });
 
 it('records borrowed money and a part repayment', async () => {

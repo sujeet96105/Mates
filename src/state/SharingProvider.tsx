@@ -5,6 +5,7 @@ import { db } from '../services/firebase';
 import { useAuth } from './AuthProvider';
 import { useAppState } from './AppStateProvider';
 import { useAppMessage } from '../ui/AppMessage';
+import { cleanInvite } from '../data/clean';
 import {
   deleteInvites, forgetGroup, inviteId, inviteMail, isValidEmail, joinGroup, leaveGroup, normalizeEmail, sendInvite,
   type Invite,
@@ -31,7 +32,7 @@ const SharingContext = createContext<SharingValue>({
 });
 
 const toInvites = (snap: QuerySnapshot): Invite[] =>
-  snap.docs.map(d => ({ ...(d.data() as Omit<Invite, 'id'>), id: d.id })).sort((a, b) => b.createdAt - a.createdAt);
+  snap.docs.map(d => cleanInvite(d.id, d.data())).filter((i): i is Invite => i !== null).sort((a, b) => b.createdAt - a.createdAt);
 
 const problem = (e: any) => {
   console.warn('[Sharing] failed:', e);

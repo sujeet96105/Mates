@@ -38,11 +38,11 @@ const AD_HEIGHT = 56;
 /** Signed-in app: group header, the active screen, ad banner and the tabs (at the bottom, or on the left on wide screens). */
 export default function MainApp() {
   const { colors } = useTheme();
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const { confirm } = useAppMessage();
   const insets = useSafeAreaInsets();
   const { wide, short } = useLayout();
-  const { activeTab, handleTabChange, isLoading, sessions, activeSessionId } = useAppState();
+  const { activeTab, handleTabChange, isLoading, sessions, activeSessionId, solo } = useAppState();
   const [adding, setAdding] = useState(false);
   const [groupOpen, setGroupOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -55,6 +55,9 @@ export default function MainApp() {
     openProfile: () => setProfileOpen(true),
     openGuide: (topic = '') => setGuideTopic(topic),
   }), [handleTabChange]);
+
+  // For example after joining a friend's group, or deleting the last group.
+  useEffect(() => { if (solo) setGroupOpen(false); }, [solo]);
 
   // Open the exported PDF when its notification is tapped, also when that starts the app.
   useEffect(() => {
@@ -95,10 +98,12 @@ export default function MainApp() {
     else handleTabChange(target);
   };
 
-  const tab = TABS.find(t => t.id === activeTab) ?? TABS[0];
+  const shownTabs = solo ? TABS.filter(t => t.id !== 'pool' && t.id !== 'balances') : TABS;
+  const tab = shownTabs.find(t => t.id === activeTab) ?? TABS[0];
+  const firstName = user?.displayName?.trim().split(' ')[0];
   const groupName = sessions.find(x => x.sessionId === activeSessionId)?.sessionName ?? (isLoading ? 'Loading' : 'Your group');
 
-  const tabs = TABS.map(t => {
+  const tabs = shownTabs.map(t => {
     const on = t.id === tab.id;
     return (
       <TouchableOpacity key={t.id} style={wide ? styles.railTab : styles.tab} onPress={() => handleTabChange(t.id)}
@@ -122,19 +127,28 @@ export default function MainApp() {
           )}
           <View style={styles.flex}>
             <View style={[styles.header, short && styles.shortHeader]}>
-              <TouchableOpacity style={styles.group} onPress={nav.openGroup} accessibilityRole="button" accessibilityLabel={`Group ${groupName}. Change group or friends`}>
+              {tab.id === 'home' ? (
+                <View style={styles.group}><Txt bold size={21} lines={1}>Hello{firstName ? `, ${firstName}` : ''} 👋</Txt></View>
+              ) : solo ? (
+                <View style={styles.group}>
+                  <Txt size={12} tone="soft">Only you can see this</Txt>
+                  <Txt bold size={19} lines={1}>My expenses</Txt>
+                </View>
+              ) : <TouchableOpacity style={styles.group} onPress={nav.openGroup} accessibilityRole="button" accessibilityLabel={`Group ${groupName}. Change group or friends`}>
                 <Txt size={12} tone="soft">Group</Txt>
                 <View style={styles.groupRow}>
                   <Txt bold size={19} lines={1} style={styles.groupName}>{groupName}</Txt>
                   <Icon name="down" size={16} color={colors.text} strokeWidth={2.4} />
                 </View>
-              </TouchableOpacity>
+              </TouchableOpacity>}
               <IconBtn icon="help" label="Help for this screen" onPress={() => nav.openGuide(tab.id)} />
               <IconBtn icon="user" label="Profile and settings" onPress={nav.openProfile} />
             </View>
 
             <View style={[styles.flex, { backgroundColor: colors.background }]}>
-              {isLoading ? <ScreenSkeleton key={tab.id} tab={tab.id} /> : <tab.Screen key={`${tab.id}-${activeSessionId}`} />}
+              {/* Home stays on screen while its two cards change places. */}
+              {tab.id === 'home' ? <HomeScreen />
+                : isLoading ? <ScreenSkeleton key={tab.id} tab={tab.id} /> : <tab.Screen key={`${tab.id}-${activeSessionId}`} />}
               {!isLoading && (tab.id === 'home' || tab.id === 'expenses') && (
                 <Btn title="Add expense" icon="plus" onPress={nav.openAddExpense} style={[styles.fab, { shadowColor: colors.shadow }]} />
               )}
