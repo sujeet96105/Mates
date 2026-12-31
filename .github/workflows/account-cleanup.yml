@@ -1,8 +1,9 @@
 name: Bill Buddy account cleanup
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '27 4 * * *'
+  push:
+    branches: [main]
+    paths: ['.github/workflows/account-cleanup.yml', 'functions/**']
 permissions:
   contents: read
   id-token: write
@@ -11,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   cleanup:
-    if: github.repository_id == '1044035526' && github.ref == 'refs/heads/main' && vars.CLEANUP_PROVIDER != '' && vars.CLEANUP_SERVICE_ACCOUNT != ''
+    if: github.repository_id == '1044035526' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -31,8 +32,7 @@ jobs:
       - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
         with:
           project_id: mates-ffbb1
-          workload_identity_provider: ${{ vars.CLEANUP_PROVIDER }}
-          service_account: ${{ vars.CLEANUP_SERVICE_ACCOUNT }}
-      - run: npm --prefix functions run preview
-      - if: github.event_name == 'schedule' && vars.CLEANUP_ENABLED == 'true'
-        run: npm --prefix functions run cleanup
+          workload_identity_provider: projects/952108330206/locations/global/workloadIdentityPools/bb-actions/providers/mates-main
+          service_account: bb-cleanup@mates-ffbb1.iam.gserviceaccount.com
+      - name: Verify Auth and preview Firestore cleanup
+        run: npm --prefix functions run preview

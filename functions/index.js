@@ -72,6 +72,14 @@ async function main() {
   const app = admin.initializeApp({ projectId: 'mates-ffbb1' });
   try {
     const apply = process.argv.includes('--apply');
+    // Check Auth lookup access even on days when the deletion queue is empty.
+    if (!apply) {
+      try {
+        await app.auth().getUser('billbuddy-preview-' + require('node:crypto').randomUUID());
+      } catch (err) {
+        if (err.code !== 'auth/user-not-found') throw err;
+      }
+    }
     const results = {};
     const snapshot = await app.firestore().collection('accountDeletionRequests').get();
     for (const request of snapshot.docs) {
