@@ -65,6 +65,7 @@ async function processRequest(auth, request, apply = false, now = Date.now()) {
   return 'active';
 }
 
+let phase = 'initialization';
 async function main() {
   if (process.env.FIREBASE_AUTH_EMULATOR_HOST || process.env.FIRESTORE_EMULATOR_HOST) {
     throw new Error('Use the isolated test script for emulators');
@@ -74,6 +75,7 @@ async function main() {
     const apply = process.argv.includes('--apply');
     // Check Auth lookup access even on days when the deletion queue is empty.
     if (!apply) {
+      phase = 'Auth lookup';
       try {
         await app.auth().getUser('billbuddy-preview-' + require('node:crypto').randomUUID());
       } catch (err) {
@@ -81,7 +83,9 @@ async function main() {
       }
     }
     const results = {};
+    phase = 'Firestore queue read';
     const snapshot = await app.firestore().collection('accountDeletionRequests').get();
+    phase = 'request processing';
     for (const request of snapshot.docs) {
       try {
         const status = await processRequest(app.auth(), request, apply);
@@ -99,6 +103,8 @@ async function main() {
 
 module.exports = { processRequest };
 if (require.main === module) main().catch(err => {
-  console.error('Unable to run cleanup', err.code || err.message);
+  // Public CI logs must not contain tokens, user IDs or request contents.
+  const code = String(err.code || 'unknown').replace(/[^a-z0-9_/-]/gi, '').slice(0, 60);
+  console.error('::error::Cleanup failed during ' + phase + ' (' + code + ')');
   process.exitCode = 1;
 });

@@ -8,7 +8,7 @@
     "node": "22"
   },
   "dependencies": {
-    "firebase-admin": "^12.6.0"
+    "firebase-admin": "13.10.0"
   },
   "private": true
 }
