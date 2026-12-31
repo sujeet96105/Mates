@@ -1,0 +1,38 @@
+name: Bill Buddy account cleanup
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 4 * * *'
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: billbuddy-account-cleanup
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    if: github.repository_id == '1044035526' && github.ref == 'refs/heads/main' && vars.CLEANUP_PROVIDER != '' && vars.CLEANUP_SERVICE_ACCOUNT != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            functions/index.js
+            functions/package.json
+            functions/package-lock.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm ci --prefix functions --ignore-scripts --no-audit --no-fund
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          project_id: mates-ffbb1
+          workload_identity_provider: ${{ vars.CLEANUP_PROVIDER }}
+          service_account: ${{ vars.CLEANUP_SERVICE_ACCOUNT }}
+      - run: npm --prefix functions run preview
+      - if: github.event_name == 'schedule' && vars.CLEANUP_ENABLED == 'true'
+        run: npm --prefix functions run cleanup
