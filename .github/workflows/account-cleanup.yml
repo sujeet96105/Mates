@@ -1,6 +1,8 @@
 name: Bill Buddy account cleanup
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '27 4 * * *' # 09:57 India time
   push:
     branches: [main]
     paths: ['.github/workflows/account-cleanup.yml', 'functions/**']
@@ -33,6 +35,10 @@ jobs:
         with:
           project_id: mates-ffbb1
           workload_identity_provider: projects/952108330206/locations/global/workloadIdentityPools/bb-actions/providers/mates-main
-          service_account: bb-cleanup@mates-ffbb1.iam.gserviceaccount.com
+          # Google also enforces the schedule-only identity via the OIDC event claim.
+          service_account: ${{ github.event_name == 'schedule' && 'bb-cleanup-daily@mates-ffbb1.iam.gserviceaccount.com' || 'bb-cleanup@mates-ffbb1.iam.gserviceaccount.com' }}
       - name: Verify Auth and preview Firestore cleanup
         run: npm --prefix functions run preview
+      - name: Clean verified deleted accounts
+        if: success() && github.event_name == 'schedule' && vars.CLEANUP_PAUSED != 'true'
+        run: npm --prefix functions run cleanup
