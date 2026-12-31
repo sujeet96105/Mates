@@ -59,9 +59,10 @@ export const Btn: React.FC<{
       style={[
         s.btn, small && s.btnSmall,
         kind === 'primary' ? { backgroundColor: colors.primaryDark, borderColor: colors.primaryDark } : { borderColor: `${fg}66`, backgroundColor: `${fg}12` },
-        busy && s.busy, style,
+          busy ? s.busy : disabled && s.disabled, style,
       ]}
-      onPress={onPress} disabled={busy || disabled} activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={title}
+        onPress={onPress} disabled={busy || disabled} accessibilityState={{ disabled: !!(busy || disabled), busy: !!busy }}
+        activeOpacity={0.75} accessibilityRole="button" accessibilityLabel={title}
     >
       {busy ? <ActivityIndicator color={fg} size="small" /> : icon ? <Icon name={icon} size={small ? 16 : 20} color={fg} strokeWidth={2.2} /> : null}
       <Text style={[s.btnText, small && s.btnTextSmall, { color: fg }]} numberOfLines={1}>{title}</Text>
@@ -251,6 +252,7 @@ const s = StyleSheet.create({
   btnText: { fontSize: 16, fontWeight: '700', includeFontPadding: false, flexShrink: 1 },
   btnTextSmall: { fontSize: 14 },
   busy: { opacity: 0.7 },
+  disabled: { opacity: 0.45 },
   faded: { opacity: 0.3 },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },

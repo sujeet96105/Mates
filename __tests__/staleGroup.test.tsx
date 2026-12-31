@@ -79,3 +79,9 @@ it('keeps loading until the open group has answered', async () => {
   expect(await start(['gone'], false)).toBe('gone'); // its friends and expenses never arrive here
   expect(state.isLoading).toBe(true);
 });
+
+it('does not open expense listeners for inactive wallet previews', async () => {
+  await start(['gone', 'other', 'solo'], false);
+  const listeners = (onSnapshot as jest.Mock).mock.calls.filter(([ref]) => ref.path === 'expenses');
+  expect(listeners).toHaveLength(1);
+});

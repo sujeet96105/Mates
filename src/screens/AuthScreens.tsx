@@ -6,6 +6,7 @@ import { useAuth } from '../state/AuthProvider';
 import { useTheme } from '../theme/useTheme';
 import { Icon } from '../ui/Icon';
 import { useLayout } from '../ui/layout';
+import { UpdateNotice } from '../ui/UpdateNotice';
 import { Btn, Card, ErrorText, Field, PasswordField, Segments, Txt } from '../ui/kit';
 
 type Mode = 'login' | 'register' | 'forgot' | 'verifySent' | 'resetSent';
@@ -66,6 +67,7 @@ export const AuthContainer: React.FC = () => {
   return (
     <KeyboardAvoidingView behavior="padding" style={[s.flex, { backgroundColor: colors.background }]}>
       <ScrollView contentContainerStyle={[s.page, wide && s.centred, { paddingBottom: insets.bottom + 24 }]} keyboardShouldPersistTaps="handled">
+        {mode === 'login' && <UpdateNotice />}
         <View style={[s.hero, { backgroundColor: colors.primaryDark }]}>
           <View style={[s.bubble, s.bubbleTop]} />
           <View style={[s.bubble, s.bubbleBottom]} />

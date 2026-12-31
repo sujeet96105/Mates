@@ -38,7 +38,7 @@ const BubbleContext = createContext<BubbleContextValue | undefined>(undefined);
  */
 export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user, isLoading: authLoading } = useAuth();
-  const { activeSessionId, categories, friends, isLoading: groupLoading } = useAppState();
+  const { activeOwnerId, activeSessionId, categories, friends, isLoading: groupLoading } = useAppState();
   const { poolEnabled } = useGroupMoney();
   const { showMessage, confirm } = useAppMessage();
   const { colors, isDarkMode } = useTheme();
@@ -94,16 +94,17 @@ export const BubbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return;
     }
     // While a group loads its friends are empty: keep what the bubble has, so it stays usable.
-    if (activeSessionId && !groupLoading) {
+    if (activeSessionId && activeOwnerId && !groupLoading) {
       FloatingBubble.saveUserInfo(
         user.uid,
         user.displayName ?? user.email ?? '',
         activeSessionId,
         categories,
         friends || [],
+        activeOwnerId,
       );
     }
-  }, [isSupported, authLoading, user, activeSessionId, categories, friends, groupLoading]);
+  }, [isSupported, authLoading, user, activeOwnerId, activeSessionId, categories, friends, groupLoading]);
 
   useEffect(() => {
     if (isSupported && user && !groupLoading) FloatingBubble.setPoolEnabled(poolEnabled);

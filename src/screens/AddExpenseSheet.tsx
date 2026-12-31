@@ -5,15 +5,19 @@ import { useGroupMoney } from '../state/GroupMoneyProvider';
 import { splitPaise, toPaise } from '../domain/balances';
 import { cleanAmountInput, formatMoney } from '../domain/money';
 import { todayKey } from '../domain/dates';
-import { POOL_NAME, SOLO_NAME } from '../domain/types';
+import { POOL_NAME, SOLO_NAME, type Expense } from '../domain/types';
 import { DateField } from '../ui/DateField';
 import { AmountField, Btn, Chip, Chips, Empty, ErrorText, Field, Label, Row, Sheet, Txt } from '../ui/kit';
 import { categoryEmoji } from '../domain/expenseList';
 import { useNav } from './nav';
 
-export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
+export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void; source?: Expense; editing?: boolean }> = ({ visible, onClose, source, editing }) => {
   const { friends: groupFriends, categories, addExpense, addCategory, solo, setSolo } = useAppState();
-  const friends = useMemo(() => (solo ? [SOLO_NAME] : groupFriends), [solo, groupFriends]);
+  const friends = useMemo(() => {
+    if (solo) return [SOLO_NAME];
+    if (!source) return groupFriends;
+    return [...new Set([...source.splitWith, source.paidBy, ...groupFriends])].filter(n => n !== POOL_NAME);
+  }, [solo, groupFriends, source]);
   const poolEnabled = useGroupMoney().poolEnabled && !solo;
   const { showMessage } = useAppMessage();
   const { openGroup } = useNav();
@@ -27,16 +31,19 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
   const [date, setDate] = useState(todayKey());
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const lock = React.useRef(false);
+  const title = editing ? 'Edit expense' : source ? 'Duplicate expense' : 'Add expense';
 
   // Fresh form with everything pre-selected each time it opens: usually only the amount is needed.
   useEffect(() => {
     if (!visible) return;
-    setAmount(''); setDescription(''); setNewCategory(null); setDate(todayKey()); setError(null); setSaving(false);
-    setPaidBy(solo ? SOLO_NAME : poolEnabled ? POOL_NAME : '');
-    setSplit(friends);
-    setCategory(categories[0] ?? 'Other');
+    setAmount(source ? String(source.amount) : ''); setDescription(source?.description ?? '');
+    setNewCategory(null); setDate(editing && source ? source.date : todayKey()); setError(null); setSaving(false);
+    setPaidBy(source?.paidBy ?? (solo ? SOLO_NAME : poolEnabled ? POOL_NAME : ''));
+    setSplit(source?.splitWith.length ? source.splitWith : friends);
+    setCategory(source?.category ?? categories[0] ?? 'Other');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible]);
+  }, [visible, source, editing]);
 
   const fromPool = paidBy === POOL_NAME;
   // Someone who pays from their own pocket is always part of the split.
@@ -51,25 +58,28 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
   const toggle = (name: string) => setSplit(prev => (prev.includes(name) ? prev.filter(n => n !== name) : [...prev, name]));
 
   const save = async () => {
-    if (saving) return;
+    if (lock.current) return;
     if (!(paise > 0)) return setError('Enter the amount.');
     if (!paidBy) return setError('Choose who paid.');
     if (people.length === 0) return setError('Choose at least one person to split with.');
     setError(null);
+    lock.current = true;
     setSaving(true);
     const chosen = newCategory?.trim() ? addCategory(newCategory) ?? category : category;
-    const result = await addExpense({ description: description.trim() || chosen, amount, paidBy, splitWith: people, category: chosen, date });
+    const input = { description: description.trim() || chosen, amount, paidBy, splitWith: people, category: chosen, date };
+    const result = await (editing && source ? addExpense(input, source) : addExpense(input));
+    lock.current = false;
     setSaving(false);
     if (!result.ok) return setError(result.error);
     onClose();
-    showMessage(result.pendingSync
-      ? { title: 'Saved offline', message: 'It will sync when you are back online.', variant: 'info' }
+    showMessage(editing ? { title: 'Expense updated', message: 'Balances recalculated.', variant: 'success' } : result.pendingSync
+      ? { title: 'Saved on device', message: 'Pending sync. Reopen this wallet when online.', variant: 'info' }
       : { title: 'Expense added', message: solo ? `${formatMoney(Number(amount))} in ${chosen}.` : `${formatMoney(Number(amount))} split between ${people.length}.`, variant: 'success' });
   };
 
   if (friends.length === 0) {
     return (
-      <Sheet visible={visible} title="Add expense" onClose={onClose}>
+      <Sheet visible={visible} title={title} onClose={() => { if (!saving) onClose(); }}>
         <Empty icon="users" title="Add your friends first" text="Expenses are split between the people in your group."
           action="Add friends" onAction={() => { onClose(); openGroup(); }} />
         <Btn kind="outline" icon="user" title="Track only my expenses" onPress={() => { onClose(); setSolo(true); }} style={{ marginTop: 12 }} />
@@ -79,10 +89,10 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
 
   return (
     <Sheet
-      visible={visible} title="Add expense" onClose={onClose}
+      visible={visible} title={title} onClose={() => { if (!saving) onClose(); }}
       footer={<>
         <ErrorText text={error} />
-        <Btn title={saving ? 'Saving' : 'Save expense'} busy={saving} onPress={save} />
+        <Btn title={saving ? 'Saving' : editing ? 'Save changes' : 'Save expense'} busy={saving} onPress={save} />
       </>}
     >
       <AmountField value={amount} onChangeText={t => { setAmount(cleanAmountInput(t)); setError(null); }} autoFocus />
@@ -91,7 +101,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
       {!solo && <>
       <Label>Who paid?</Label>
       <Chips>
-        {poolEnabled && <Chip label={POOL_NAME} selected={fromPool} onPress={() => setPaidBy(POOL_NAME)} />}
+        {(poolEnabled || source?.paidBy === POOL_NAME) && <Chip label={POOL_NAME} selected={fromPool} onPress={() => setPaidBy(POOL_NAME)} />}
         {friends.map(f => <Chip key={f} label={f} selected={paidBy === f} onPress={() => { setPaidBy(f); setError(null); }} />)}
       </Chips>
 
@@ -103,7 +113,7 @@ export const AddExpenseSheet: React.FC<{ visible: boolean; onClose: () => void }
           return <Chip key={f} label={f} selected={people.includes(f)} locked={payer} onPress={() => toggle(f)} />;
         })}
       </Chips>
-      {each > 0 && <Txt bold tone="primary" style={{ marginTop: 10 }}>{formatMoney(each)} each, {people.length} {people.length === 1 ? 'person' : 'people'}</Txt>}
+      {each > 0 && <Txt bold tone="primary" style={{ marginTop: 10 }}>{paise % people.length ? formatMoney(each - 0.01) + ' – ' : ''}{formatMoney(each)} each, {people.length} {people.length === 1 ? 'person' : 'people'}</Txt>}
       </>}
 
       <Label>Category</Label>

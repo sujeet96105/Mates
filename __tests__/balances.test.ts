@@ -1,4 +1,4 @@
-import { computeBalances, computeSettlements, dedupeExpenses, directSettlements, splitPaise } from '../src/domain/balances';
+import { breakdown, totalsFor, computeBalances, dedupeExpenses, directSettlements, splitPaise } from '../src/domain/balances';
 import type { Expense } from '../src/domain/types';
 
 const exp = (over: Partial<Expense>): Expense => ({
@@ -12,16 +12,13 @@ const exp = (over: Partial<Expense>): Expense => ({
   ...over,
 });
 
-const payments = (items: ReturnType<typeof computeSettlements>) =>
-  items.filter((i): i is { key: string; from: string; to: string; amount: number } => 'from' in i);
-
 it.each([3, 5, 10, 25])('accounts for every pair in a group of %i', count => {
   const friends = Array.from({ length: count }, (_, i) => 'Person ' + i);
   // Everyone pays a different amount. Each pair should have exactly one net transfer.
   const bills = friends.map((paidBy, i) => exp({
     paidBy, amount: (i + 1) * count, splitWith: friends,
   }));
-  const rows = payments(directSettlements(bills, friends));
+  const rows = directSettlements(bills, friends);
   expect(rows).toHaveLength(count * (count - 1) / 2);
   const balances = computeBalances(bills, friends);
   for (const [i, from] of friends.entries()) {
@@ -35,7 +32,7 @@ it.each([3, 5, 10, 25])('accounts for every pair in a group of %i', count => {
 it('splits indivisible paise only among selected members and skips zero transfers', () => {
   const friends = ['A', 'B', 'C', 'D', 'E'];
   const bills = [exp({ amount: 100, paidBy: 'D', splitWith: ['D', 'C', 'E'] })];
-  const rows = payments(directSettlements(bills, friends));
+  const rows = directSettlements(bills, friends);
   expect(rows.map(({ from, to, amount }) => [from, to, amount])).toEqual([
     ['C', 'D', 33.33], ['E', 'D', 33.33],
   ]);
@@ -51,7 +48,7 @@ it('shows both payers even when one owes more than they receive', () => {
     exp({ paidBy: 'Common Pool', amount: 500 }),
     exp({ paidBy: 'Member A', amount: 1.01, splitWith: ['Member B', 'Member B'] }),
   ];
-  const rows = payments(directSettlements([...bills, bills[0]], friends));
+  const rows = directSettlements([...bills, bills[0]], friends);
   expect(rows).toHaveLength(5);
   for (const from of friends.slice(2)) {
     expect(rows).toContainEqual(expect.objectContaining({ from, to: 'Member B', amount: 87.5 }));
@@ -68,7 +65,8 @@ describe('computeBalances', () => {
   const friends = ['A', 'B', 'C'];
 
   it('splits equally among payer and splitWith', () => {
-    const s = computeBalances([exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })], friends);
+    const bills = [exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })];
+    const s = computeBalances(bills, friends);
     expect(s.A).toEqual({ paid: 90, owes: 30, balance: 60 });
     expect(s.B.balance).toBeCloseTo(-30);
     expect(s.C.balance).toBeCloseTo(-30);
@@ -117,16 +115,14 @@ describe('dedupeExpenses', () => {
   });
 });
 
-describe('computeSettlements', () => {
+describe('directSettlements', () => {
   it('reports no settlements when everyone is even', () => {
-    const items = computeSettlements({ A: { paid: 0, owes: 0, balance: 0 } }, ['A']);
-    expect(items).toEqual([{ text: 'No settlements needed at this time', key: 'no-settlements' }]);
+    expect(directSettlements([], ['A'])).toEqual([]);
   });
 
   it('settles debts so that every balance clears', () => {
     const friends = ['A', 'B', 'C'];
-    const summary = computeBalances([exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })], friends);
-    const p = payments(computeSettlements(summary, friends));
+    const p = directSettlements([exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })], friends);
     expect(p).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ from: 'B', to: 'A', amount: 30 }),
@@ -152,9 +148,10 @@ describe('paise-exact arithmetic (regressions)', () => {
 
   it('Rs 100 split 3 ways: settlements repay exactly Rs 100 minus the payer share', () => {
     // Old float code: payments 33.33 + 33.33 = 66.66, leaving 1 paisa unpaid.
-    const s = computeBalances([exp({ amount: 100, paidBy: 'A', splitWith: ['B', 'C'] })], friends);
+    const bills = [exp({ amount: 100, paidBy: 'A', splitWith: ['B', 'C'] })];
+    const s = computeBalances(bills, friends);
     expect(s.A.owes + s.B.owes + s.C.owes).toBeCloseTo(100, 10);
-    const total = payments(computeSettlements(s, friends)).reduce((t, p) => t + Math.round(p.amount * 100), 0);
+    const total = directSettlements(bills, friends).reduce((t, p) => t + Math.round(p.amount * 100), 0);
     expect(total).toBe(Math.round(s.A.balance * 100));
   });
 
@@ -188,10 +185,11 @@ describe('paise-exact arithmetic (regressions)', () => {
 
   it('removed friend keeps their debt; group still balances and settles fully', () => {
     // C was removed after an expense was split with them.
-    const s = computeBalances([exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })], ['A', 'B']);
+    const bills = [exp({ amount: 90, paidBy: 'A', splitWith: ['B', 'C'] })];
+    const s = computeBalances(bills, ['A', 'B']);
     expect(s.C).toEqual({ paid: 0, owes: 30, balance: -30 });
     expect(sumBalances(s)).toBe(0);
-    const p = payments(computeSettlements(s, ['A', 'B']));
+    const p = directSettlements(bills, ['A', 'B']);
     expect(p).toEqual(expect.arrayContaining([
       expect.objectContaining({ from: 'B', to: 'A', amount: 30 }),
       expect.objectContaining({ from: 'C', to: 'A', amount: 30 }),
@@ -215,7 +213,7 @@ describe('paise-exact arithmetic (regressions)', () => {
     expect(sumBalances(s)).toBe(0);
     const remaining: Record<string, number> = {};
     friends.forEach(f => { remaining[f] = Math.round(s[f].balance * 100); });
-    payments(computeSettlements(s, friends)).forEach(p => {
+    directSettlements(many, friends).forEach(p => {
       remaining[p.from] += Math.round(p.amount * 100);
       remaining[p.to] -= Math.round(p.amount * 100);
     });
@@ -228,4 +226,16 @@ describe('paise-exact arithmetic (regressions)', () => {
     expect(s.A.balance).toBe(20);
     expect(s.B.balance).toBe(-10);
   });
+});
+
+it('applies a partial payment only to its pair, with exact reversal and breakdown', () => {
+  const friends = ['A', 'B', 'C', 'D'];
+  const bills = [exp({ amount: 400, splitWith: friends }), exp({ amount: 200, paidBy: 'B', splitWith: friends })];
+  const p = { id: '1', from: 'C', to: 'B', paise: 1023, date: '2026-01-02', method: 'UPI' as const, createdAt: 1 };
+  const rows = directSettlements(bills, friends, [p]);
+  expect(totalsFor(rows, 'C')).toEqual({ incoming: 0, outgoing: 139.77 });
+  expect(totalsFor(rows, 'B')).toEqual({ incoming: 89.77, outgoing: 50 });
+  expect(breakdown(bills, friends, [p], 'C', 'B').reduce((n, l) => n + l.paise, 0)).toBe(3977);
+  expect(computeBalances(bills, friends, [p]).B.balance).toBe(39.77);
+  expect(directSettlements(bills, friends, [{ ...p, voidedAt: 2 }])).toEqual(directSettlements(bills, friends));
 });

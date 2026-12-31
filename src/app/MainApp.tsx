@@ -155,9 +155,9 @@ export default function MainApp() {
             </View>
 
             {/* Kept apart from the tabs so nobody taps the ad by mistake. */}
-            <View style={[styles.ad, { backgroundColor: colors.background }, wide && { height: AD_HEIGHT + insets.bottom }]}>
+            {tab.id !== 'balances' && !adding && !profileOpen && <View style={[styles.ad, { backgroundColor: colors.background }, wide && { height: AD_HEIGHT + insets.bottom }]}>
               <BannerAd unitId={ANDROID_BANNER_AD_UNIT_ID} size={BannerAdSize.BANNER} />
-            </View>
+            </View>}
           </View>
           {!wide && (
             <View style={[styles.tabs, { backgroundColor: colors.surface, borderTopColor: colors.border, paddingBottom: insets.bottom + 4 }]}>{tabs}</View>

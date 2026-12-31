@@ -1,0 +1,14 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "expenses", "fieldPath": "splitWith", "indexes": [] },
+    { "collectionGroup": "expenses", "fieldPath": "description", "indexes": [] },
+    { "collectionGroup": "expenses", "fieldPath": "firestoreId", "indexes": [] },
+    { "collectionGroup": "expenses", "fieldPath": "time", "indexes": [] },
+    { "collectionGroup": "expenses", "fieldPath": "archived", "indexes": [] },
+    { "collectionGroup": "sessions", "fieldPath": "payments", "indexes": [] },
+    { "collectionGroup": "sessions", "fieldPath": "pool", "indexes": [] },
+    { "collectionGroup": "sessions", "fieldPath": "loans", "indexes": [] },
+    { "collectionGroup": "sessions", "fieldPath": "roommates", "indexes": [] }
+  ]
+}

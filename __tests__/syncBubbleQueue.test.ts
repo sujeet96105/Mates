@@ -1,3 +1,5 @@
+import storage from '@react-native-async-storage/async-storage';
+import { pendingDrafts, submitDraft } from '../src/data/outbox';
 import { doc, setDoc } from 'firebase/firestore';
 
 jest.mock('../src/native/FloatingBubble', () => ({
@@ -39,7 +41,8 @@ const item = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await storage.clear();
   jest.clearAllMocks();
   mockAuth.currentUser = { uid: 'u1' };
   (doc as jest.Mock).mockImplementation((_db, _col, id) => ({ id: id ?? 'auto' }));
@@ -62,39 +65,46 @@ describe('syncBubbleQueue', () => {
   it('keeps an item queued (but reports success) when the write is only pending offline', async () => {
     jest.useFakeTimers();
     try {
-      (setDoc as jest.Mock).mockImplementation(() => new Promise(() => {}));
+      (setDoc as jest.Mock).mockImplementation(() => new Promise<void>(resolve => { setTimeout(resolve, 5000); }));
       mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
       const p = syncBubbleQueue();
-      await jest.advanceTimersByTimeAsync(13000);
+      await jest.advanceTimersByTimeAsync(2100);
       const summary = await p;
       expect(summary.offline).toBe(1);
       expect(mockNative.reportQueuedResult).toHaveBeenCalledWith('q1', true, expect.stringMatching(/offline/i));
-      expect(mockNative.removePendingExpenses).toHaveBeenCalledWith([]);
+      expect(await pendingDrafts('u1')).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(3000);
+      expect(await pendingDrafts('u1')).toHaveLength(0);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it("drops another account's item and keeps everything when signed out", async () => {
+  it("preserves another account's item and keeps everything when signed out", async () => {
     mockNative.getPendingExpenses.mockResolvedValueOnce([item({ queueId: 'q2', userId: 'other' })]);
     await syncBubbleQueue();
     expect(setDoc).not.toHaveBeenCalled();
-    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith(['q2']);
+    expect(mockNative.removePendingExpenses).not.toHaveBeenCalled();
 
     mockAuth.currentUser = null;
     mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
     await syncBubbleQueue();
-    expect(mockNative.reportQueuedResult).toHaveBeenLastCalledWith('q1', false, expect.stringMatching(/sign in/i));
-    expect(mockNative.removePendingExpenses).toHaveBeenLastCalledWith([]);
+    expect(mockNative.reportQueuedResult).toHaveBeenLastCalledWith('q1', true, expect.stringMatching(/sign in/i));
+    expect(mockNative.removePendingExpenses).not.toHaveBeenCalled();
   });
 
-  it('reports a failed write without dequeuing, so it retries later', async () => {
+  it('recovers a failed write from storage using the same document id', async () => {
     (setDoc as jest.Mock).mockImplementation(() => Promise.reject(new Error('permission-denied')));
     mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
     const summary = await syncBubbleQueue();
     expect(summary.failed).toBe(1);
-    expect(mockNative.reportQueuedResult).toHaveBeenCalledWith('q1', false, 'permission-denied');
-    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith([]);
+    const [row] = await pendingDrafts('u1');
+    expect(row.firestoreId).toBe('q1');
+    expect(await pendingDrafts('other')).toEqual([]);
+    (setDoc as jest.Mock).mockResolvedValue(undefined);
+    await Promise.all([submitDraft({} as any, 'u1', row), submitDraft({} as any, 'u1', row)]);
+    expect(setDoc).toHaveBeenCalledTimes(2);
+    expect(await pendingDrafts('u1')).toEqual([]);
   });
 });
 
@@ -109,10 +119,26 @@ describe('bubble expenses for a joined group', () => {
     expect((setDoc as jest.Mock).mock.calls[0][1]).toMatchObject({ userId: 'owner', createdBy: 'u1' });
   });
 
-  it('are dropped, not retried forever, after losing access', async () => {
+  it('retain the original group after losing access', async () => {
     mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
     (setDoc as jest.Mock).mockImplementation(() => Promise.reject(Object.assign(new Error('no'), { code: 'permission-denied' })));
     await syncBubbleQueue();
-    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith(['q1']);
+    expect(await pendingDrafts('u1')).toMatchObject([{ userId: 'owner', createdBy: 'u1' }]);
+  });
+
+  it('prefers the captured owner and drains new arrivals during a sync', async () => {
+    mockNative.getPendingExpenses.mockResolvedValueOnce([item({ ownerId: 'original' })])
+      .mockResolvedValueOnce([item({ queueId: 'q2' })]);
+    await Promise.all([syncBubbleQueue(), syncBubbleQueue()]);
+    expect(setDoc).toHaveBeenCalledTimes(2);
+    expect((setDoc as jest.Mock).mock.calls[0][1].userId).toBe('original');
+  });
+
+  it('leaves the native copy intact on storage failure', async () => {
+    (storage.multiSet as jest.Mock).mockRejectedValueOnce(new Error('full'));
+    mockNative.getPendingExpenses.mockResolvedValueOnce([item()]);
+    await syncBubbleQueue();
+    expect(mockNative.removePendingExpenses).not.toHaveBeenCalled();
+    expect(setDoc).not.toHaveBeenCalled();
   });
 });

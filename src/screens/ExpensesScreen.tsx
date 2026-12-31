@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { FlatList, Platform, StyleSheet, View } from 'react-native';
-import { deleteDoc, doc } from 'firebase/firestore';
-import { db } from '../services/firebase';
+import { AddExpenseSheet } from './AddExpenseSheet';
+import { ManageStorage } from './ManageStorage';
 import { useAuth } from '../state/AuthProvider';
 import { useAppState } from '../state/AppStateProvider';
-import { useAppMessage } from '../ui/AppMessage';
 import { useTheme } from '../theme/useTheme';
 import NativeAdCard from '../ui/NativeAdCard';
 import { ANDROID_NATIVE_AD_UNIT_ID_STATISTICS, IOS_NATIVE_AD_UNIT_ID_STATISTICS } from '../config/ads';
@@ -30,8 +29,7 @@ const PERIODS: { id: Period; label: string }[] = [
 const ExpensesScreen: React.FC = () => {
   const { colors } = useTheme();
   const { user } = useAuth();
-  const { expenses, friends, categories, handleRemoveExpense, isGroupOwner, solo } = useAppState();
-  const { confirm, showMessage } = useAppMessage();
+  const { expenses, expensesSynced, outbox, friends, categories, handleRemoveExpense, isGroupOwner, solo, activeSessionId, activeOwnerId } = useAppState();
   const { openAddExpense } = useNav();
   const { exportPdf, isExporting } = useExportPdf();
 
@@ -43,7 +41,9 @@ const ExpensesScreen: React.FC = () => {
   const [to, setTo] = useState(todayKey());
   const [filterOpen, setFilterOpen] = useState(false);
   const [open, setOpen] = useState<Expense | null>(null);
-  const [clearing, setClearing] = useState(false);
+  const [form, setForm] = useState<{ source: Expense; editing: boolean } | null>(null);
+  const [managing, setManaging] = useState<string | null>(null);
+  const scope = JSON.stringify([activeOwnerId, activeSessionId]);
 
   const shown = useMemo(() => {
     const month = todayKey().slice(0, 7);
@@ -73,26 +73,10 @@ const ExpensesScreen: React.FC = () => {
       if (!(p > 0)) return;
       total += p;
       byCategory.set(e.category || 'Other', (byCategory.get(e.category || 'Other') ?? 0) + p);
-      if (!highest || p > toPaise(highest.amount)) highest = e;
+      if (!e.archived && (!highest || p > toPaise(highest.amount))) highest = e;
     });
     return { total, highest: highest as Expense | null, categories: [...byCategory].sort((a, b) => b[1] - a[1]) };
   }, [shown]);
-
-  const clearAll = async () => {
-    if (!(await confirm({
-      title: 'Delete all expenses?', message: `All ${expenses.length} ${solo ? 'of your own expenses' : 'expenses in this group'} will be deleted. You cannot undo this.`,
-      confirmLabel: 'Delete all', destructive: true,
-    }))) return;
-    setClearing(true);
-    try {
-      await Promise.all(expenses.filter(e => e.firestoreId).map(e => deleteDoc(doc(db!, 'expenses', e.firestoreId!))));
-      showMessage({ title: 'Expenses deleted', message: 'The history is now empty.', variant: 'success' });
-    } catch {
-      showMessage({ title: 'Not deleted', message: 'Some expenses could not be deleted. Please try again.', variant: 'error' });
-    } finally {
-      setClearing(false);
-    }
-  };
 
   const filterLabel = `${PERIODS.find(p => p.id === period)!.label}${category === 'All' ? '' : `, ${category}`}`;
   const people = open ? getParticipants(open, friends) : [];
@@ -101,6 +85,14 @@ const ExpensesScreen: React.FC = () => {
   const header = (
     <View style={s.head}>
       <Segments value={view} onChange={setView} items={[{ id: 'history', label: 'History' }, { id: 'insights', label: 'Insights' }]} />
+      {outbox?.pending.length > 0 && <Card>
+        <Txt bold>{outbox.failed ? 'Sync needs attention' : 'Pending sync'}</Txt>
+        {outbox.pending.map(e => <Txt key={e.firestoreId}>{e.description} · {formatMoney(e.amount)}</Txt>)}
+        <Btn small kind="outline" title="Retry sync" onPress={outbox.retrySync} />
+      </Card>}
+      {isGroupOwner && view === 'history' && expenses.length > 0 && (
+        <Btn small kind="outline" title="Manage storage" onPress={() => setManaging(scope)} />
+      )}
       {view === 'history' && <Field placeholder="Search expenses" value={search} onChangeText={setSearch} />}
       <Row style={s.between}>
         <Btn small kind="outline" icon="filter" title={filterLabel} onPress={() => setFilterOpen(true)} style={s.shrink} />
@@ -140,7 +132,6 @@ const ExpensesScreen: React.FC = () => {
         ListFooterComponent={view === 'history' && expenses.length > 0 ? (
           <Row style={s.foot}>
             <Btn small kind="outline" icon="download" title="Export PDF" busy={isExporting} onPress={exportPdf} style={s.flex} />
-            {isGroupOwner && <Btn small kind="danger" icon="trash" title="Delete all" busy={clearing} onPress={clearAll} style={s.flex} />}
           </Row>
         ) : null}
         contentContainerStyle={s.list}
@@ -148,6 +139,7 @@ const ExpensesScreen: React.FC = () => {
         initialNumToRender={10}
       />
 
+      {isGroupOwner && managing === scope && <ManageStorage key={scope} close={() => setManaging(null)} />}
       <Sheet visible={filterOpen} title="Filter" onClose={() => setFilterOpen(false)}
         footer={<Btn title={`Show ${shown.length} ${shown.length === 1 ? 'expense' : 'expenses'}`} onPress={() => setFilterOpen(false)} />}>
         <Label>Period</Label>
@@ -160,13 +152,22 @@ const ExpensesScreen: React.FC = () => {
         <Chips>{['All', ...categories].map(c => <Chip key={c} label={c} selected={category === c} onPress={() => setCategory(c)} />)}</Chips>
       </Sheet>
 
+      {form && <AddExpenseSheet visible source={form.source} editing={form.editing} onClose={() => setForm(null)} />}
       <Sheet visible={!!open} title={open?.description ?? ''} onClose={() => setOpen(null)}
-        footer={isGroupOwner || (!!open?.createdBy && open.createdBy === user?.uid)
-          ? <Btn kind="danger" icon="trash" title="Delete expense" onPress={() => { const id = open?.id; setOpen(null); handleRemoveExpense(id); }} />
+        footer={open?.archived ? <Txt tone="soft">Read-only summary. This keeps balances intact after cleanup.</Txt>
+          : isGroupOwner || (!!open?.createdBy && open.createdBy === user?.uid)
+          ? <>
+            <Row>
+              <Btn style={s.flex} disabled={!expensesSynced} title="Edit" onPress={() => { if (open) setForm({ source: open, editing: true }); setOpen(null); }} />
+              <Btn style={s.flex} kind="outline" title="Duplicate" onPress={() => { if (open) setForm({ source: open, editing: false }); setOpen(null); }} />
+            </Row>
+            <Btn disabled={!expensesSynced} kind="danger" icon="trash" title="Delete expense"  onPress={() => { const id = open?.firestoreId; setOpen(null); handleRemoveExpense(id); }} />
+          </>
           : <Txt tone="soft" size={14}>Only the group owner or the person who added this can delete it.</Txt>}>
         {open && <>
           <Txt bold size={32}>{formatMoney(Number(open.amount))}</Txt>
           <Txt tone="soft">{categoryEmoji(open.category)} {open.category} · {dateLabel(open.date)}</Txt>
+          {!!open.editedAt && <Txt tone="soft">Edited {new Date(open.editedAt).toLocaleDateString()}</Txt>}
           {!solo && <>
           <Txt tone="soft">Paid by {open.paidBy}</Txt>
           <Label>Split between {people.length}</Label>

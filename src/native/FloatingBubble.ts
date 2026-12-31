@@ -87,7 +87,11 @@ const FloatingBubble = {
    * Push signed-in user context into SharedPreferences so the quick-add form can show the
    * current session's people and categories. Lists are passed as JSON (names may contain commas).
    */
-  saveUserInfo(userId: string, displayName: string, sessionId: string, categories: string[], friends: string[]): void {
+  saveUserInfo(userId: string, displayName: string, sessionId: string, categories: string[], friends: string[], ownerId: string): void {
+    if (native?.saveUserInfoWithOwner) {
+      native.saveUserInfoWithOwner(ownerId, userId, displayName, sessionId, JSON.stringify(categories), JSON.stringify(friends));
+      return;
+    }
     native?.saveUserInfo(userId, displayName, sessionId, JSON.stringify(categories), JSON.stringify(friends));
   },
 
@@ -114,13 +118,10 @@ const FloatingBubble = {
   /** Expenses the bubble queued while the app was not running (JSON objects with a `queueId`). */
   async getPendingExpenses(): Promise<Array<Record<string, unknown> & { queueId: string }>> {
     if (!native) return [];
-    try {
-      const raw: string = await native.getPendingExpenses();
-      const parsed = JSON.parse(raw || '[]');
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+    const raw: string = await native.getPendingExpenses();
+    const parsed = JSON.parse(raw || '[]');
+    if (!Array.isArray(parsed)) throw new Error('Could not read pending bubble expenses');
+    return parsed;
   },
 
   /** Remove queued expenses that were saved successfully. */

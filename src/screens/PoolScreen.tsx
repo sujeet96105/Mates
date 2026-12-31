@@ -15,7 +15,7 @@ import { useNav } from './nav';
 
 const PoolScreen: React.FC = () => {
   const { colors } = useTheme();
-  const { expenses, friends } = useAppState();
+  const { expenses, friends, isGroupOwner } = useAppState();
   const { confirm } = useAppMessage();
   const money = useGroupMoney();
   const { openGroup, openGuide } = useNav();
@@ -107,10 +107,11 @@ const PoolScreen: React.FC = () => {
           <Txt bold size={16}>Month closed</Txt>
           <Txt tone="soft">{closed.left > 0 ? `${formatMoney(closed.left)} was returned.` : 'Nothing was left to return.'}</Txt>
           {changed && <Txt tone="error" size={14} style={s.note}>Expenses or contributions changed after closing, so the numbers above are different now.</Txt>}
-          <Btn small kind="outline" title="Reopen month" style={s.top} onPress={() => money.reopenMonth(month)} />
+          {isGroupOwner && <Btn small kind="outline" title="Reopen month" style={s.top} onPress={() => money.reopenMonth(month)} />}
         </Card>
       ) : month <= thisMonth && pool.contributed > 0 && pool.shortage === 0 ? (
-        <Btn kind="outline" icon="check" title="Return money and close month" onPress={close} />
+        isGroupOwner ? <Btn kind="outline" icon="check" title="Return money and close month" onPress={close} />
+          : <Txt tone="soft">The group owner can close this month.</Txt>
       ) : null}
 
       {entries.length > 0 && (

@@ -1,51 +1,89 @@
-// The order matters: an old login must never lose its data while the account stays.
-const mockLog: string[] = [];
-const mockUser = { uid: 'u1', email: 'A@gmail.com', emailVerified: true };
+import { confirmPassword, deleteAccountAndData } from '../src/services/firebase';
+
+const mockUser = { uid: 'u1', email: 'owner@example.org', emailVerified: true };
 const mockReauth = jest.fn();
-const mockRead = jest.fn();
+const mockDelete = jest.fn();
+const mockQueue = jest.fn();
+const mockClear = jest.fn();
+const mockRemove = jest.fn();
+jest.mock('../src/data/outbox', () => ({ clearDrafts: (uid: string) => mockClear(uid) }));
+jest.mock('../src/native/FloatingBubble', () => ({
+  getPendingExpenses: async () => [{ userId: 'u1', queueId: 'q1' }, {userId: 'u2', queueId: 'q2'}],
+  removePendingExpenses: (ids: string[]) => mockRemove(ids),
+}));
 jest.mock('firebase/app', () => ({ initializeApp: () => ({}), getApps: () => [] }));
 jest.mock('firebase/auth', () => ({
   initializeAuth: () => ({ get currentUser() { return mockUser; } }), getAuth: jest.fn(), getReactNativePersistence: jest.fn(),
-  EmailAuthProvider: { credential: (e: string, p: string) => `${e}:${p}` },
+  EmailAuthProvider: { credential: jest.fn() }, deleteUser: (...a: unknown[]) => mockDelete(...a),
   reauthenticateWithCredential: (...a: unknown[]) => mockReauth(...a),
-  deleteUser: async () => { mockLog.push('account'); },
 }));
-jest.mock('firebase/firestore', () => {
-  const path = (...p: any[]) => p.map(x => (typeof x === 'string' ? x : x?.path)).filter(Boolean).join('/');
-  return {
-    initializeFirestore: () => ({}), setLogLevel: jest.fn(),
-    collection: (...p: any[]) => ({ path: path(...p) }), doc: (...p: any[]) => ({ path: path(...p) }),
-    query: (c: any) => c, where: jest.fn(),
-    getDocsFromServer: (q: any) => mockRead(q.path),
-    writeBatch: () => { const ops: string[] = []; return { delete: (r: any) => ops.push(r.path), commit: async () => { mockLog.push(...ops); } }; },
-  };
-});
-import { confirmPassword, deleteAccountAndData } from '../src/services/firebase';
-
-const DATA: Record<string, string[]> = { expenses: ['expenses/e1', 'expenses/e2'], 'users/u1/sessions': ['users/u1/sessions/g1'] };
+jest.mock('firebase/firestore', () => ({
+  initializeFirestore: () => ({}), setLogLevel: jest.fn(),
+  doc: (_db: unknown, col: string, id: string) => col + '/' + id,
+  serverTimestamp: () => 'server',
+  runTransaction: (_db: unknown, write: () => void) => mockQueue(write),
+}));
 beforeEach(() => {
-  mockLog.length = 0;
-  mockReauth.mockReset().mockResolvedValue({});
-  mockRead.mockReset().mockImplementation(async (p: string) => ({ docs: (DATA[p] ?? []).map(x => ({ ref: { path: x } })) }));
+  jest.clearAllMocks();
+  mockUser.uid = 'u1';
+  mockReauth.mockResolvedValue({});
+  mockClear.mockResolvedValue(undefined);
+  mockDelete.mockResolvedValue(undefined);
+  mockQueue.mockImplementation(async write => write({ set: jest.fn() }));
 });
+afterEach(() => { jest.useRealTimers(); });
 
-it('deletes nothing when the password was not confirmed', async () => {
+it('invalidates an earlier confirmation after an incorrect password', async () => {
+  await confirmPassword('right');
   mockReauth.mockRejectedValueOnce({ code: 'auth/invalid-credential' });
   await expect(confirmPassword('wrong')).rejects.toBeTruthy();
   await expect(deleteAccountAndData()).rejects.toThrow('Password not confirmed');
-  expect(mockLog).toEqual([]);
+  expect(mockQueue).not.toHaveBeenCalled();
 });
-
-it('deletes nothing when some data cannot be read', async () => {
+it('binds the confirmation to the current account', async () => {
   await confirmPassword('right');
-  mockRead.mockRejectedValueOnce({ code: 'unavailable' });
-  await expect(deleteAccountAndData()).rejects.toBeTruthy();
-  expect(mockLog).toEqual([]);
+  mockUser.uid = 'u2';
+  await expect(deleteAccountAndData()).rejects.toThrow('Password not confirmed');
+  expect(mockQueue).not.toHaveBeenCalled();
 });
 
-it('deletes the data and then the account', async () => {
+it('aborts an expired confirmation before requesting cleanup', async () => {
+  jest.useFakeTimers();
+  await confirmPassword('right');
+  jest.advanceTimersByTime(121000);
+  await expect(deleteAccountAndData()).rejects.toThrow('Password not confirmed');
+  expect(mockQueue).not.toHaveBeenCalled();
+  expect(mockDelete).not.toHaveBeenCalled();
+});
+
+it('stops before Auth deletion when Firestore rejects the request', async () => {
+  await confirmPassword('right');
+  mockQueue.mockRejectedValueOnce({ code: 'permission-denied' });
+  await expect(deleteAccountAndData()).rejects.toBeTruthy();
+  expect(mockDelete).not.toHaveBeenCalled();
+  expect(mockClear).not.toHaveBeenCalled();
+});
+
+it.each(['auth/requires-recent-login', 'auth/network-request-failed', 'auth/user-disabled'])(
+  'keeps all local entries and consumes the confirmation on %s', async code => {
+    await confirmPassword('right');
+    mockDelete.mockRejectedValueOnce({ code });
+    await expect(deleteAccountAndData()).rejects.toEqual({ code });
+    expect(mockClear).not.toHaveBeenCalled();
+    expect(mockRemove).not.toHaveBeenCalled();
+    await expect(deleteAccountAndData()).rejects.toThrow('Password not confirmed');
+  },
+);
+
+it('queues only a request before Auth deletion and clears only the deleted account locally', async () => {
+  const set = jest.fn();
+  mockQueue.mockImplementationOnce(async write => write({ set }));
   await confirmPassword('right');
   await deleteAccountAndData();
-  expect(mockReauth).toHaveBeenCalledWith(mockUser, 'A@gmail.com:right');
-  expect(mockLog).toEqual(['expenses/e1', 'expenses/e2', 'users/u1/sessions/g1', 'users/u1', 'account']);
+  expect(set).toHaveBeenCalledTimes(1);
+  expect(set).toHaveBeenCalledWith('accountDeletionRequests/u1', { email: mockUser.email, requestedAt: 'server' });
+  expect(set.mock.invocationCallOrder[0]).toBeLessThan(mockDelete.mock.invocationCallOrder[0]);
+  expect(mockDelete).toHaveBeenCalledWith(mockUser);
+  expect(mockClear).toHaveBeenCalledWith('u1');
+  expect(mockRemove).toHaveBeenCalledWith(['q1']);
 });

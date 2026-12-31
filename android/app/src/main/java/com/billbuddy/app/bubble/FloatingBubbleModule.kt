@@ -136,8 +136,9 @@ class FloatingBubbleModule(
 
     /** categoriesJson / friendsJson are JSON string arrays (names may contain commas). */
     @ReactMethod
-    fun saveUserInfo(userId: String, displayName: String, sessionId: String, categoriesJson: String, friendsJson: String) {
+    fun saveUserInfoWithOwner(ownerId: String, userId: String, displayName: String, sessionId: String, categoriesJson: String, friendsJson: String) {
         BubblePrefs.prefs(reactCtx).edit()
+            .putString(BubblePrefs.KEY_OWNER_ID, ownerId)
             .putString(BubblePrefs.KEY_USER_ID, userId)
             .putString(BubblePrefs.KEY_USER_DISPLAY, displayName)
             .putString(BubblePrefs.KEY_SESSION_ID, sessionId)
@@ -155,6 +156,7 @@ class FloatingBubbleModule(
     @ReactMethod
     fun clearUserInfo() {
         BubblePrefs.prefs(reactCtx).edit()
+            .remove(BubblePrefs.KEY_OWNER_ID)
             .remove(BubblePrefs.KEY_USER_ID)
             .remove(BubblePrefs.KEY_USER_DISPLAY)
             .remove(BubblePrefs.KEY_SESSION_ID)

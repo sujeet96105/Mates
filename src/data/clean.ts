@@ -41,6 +41,8 @@ export function cleanExpense(firestoreId: string, data: Record<string, any>): Ex
   return {
     ...data,
     firestoreId,
+    editedAt: time(data.editedAt) || undefined,
+    editedBy: text(data.editedBy) || undefined,
     description: text(data.description),
     amount: Number(data.amount) || 0,
     paidBy: text(data.paidBy),

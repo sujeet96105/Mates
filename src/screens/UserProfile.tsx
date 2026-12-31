@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Linking, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
 import { useAuth } from '../state/AuthProvider';
 import { useBubbleSettings } from '../state/BubbleProvider';
 import { useTheme } from '../theme/useTheme';
 import { Icon, type IconName } from '../ui/Icon';
-import NativeAdCard from '../ui/NativeAdCard';
 import { Btn, Card, ErrorText, Field, PasswordField, Row, Screen, Sheet, Txt } from '../ui/kit';
-import { ANDROID_NATIVE_AD_UNIT_ID_PROFILE, IOS_NATIVE_AD_UNIT_ID_PROFILE } from '../config/ads';
 import AppearanceSettings from './AppearanceSettings';
+import { openPlayListing } from '../ui/UpdateNotice';
 
 const Heading: React.FC<{ children: string }> = ({ children }) => <Txt bold size={17} style={s.heading}>{children}</Txt>;
 
@@ -118,9 +117,9 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
             )}
           </>}
           <Setting divider={bubble.isSupported} icon="help" title="Guide" text="How each part of the app works" onPress={onOpenGuide} />
+          <Setting divider icon="download" title="Check for updates" text="Open Bill Buddy on Google Play" onPress={openPlayListing} />
         </Card>
 
-        <NativeAdCard adUnitId={Platform.OS === 'ios' ? IOS_NATIVE_AD_UNIT_ID_PROFILE : ANDROID_NATIVE_AD_UNIT_ID_PROFILE} visible />
 
         <Heading>Account</Heading>
         <Card>
@@ -137,7 +136,10 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
 
       <Sheet visible={deleting} title="Delete your account?" onClose={() => setDeleting(false)}
         footer={<><ErrorText text={deleteError} /><Btn kind="danger" icon="trash" title="Delete forever" busy={checking} onPress={remove} /></>}>
-        <Txt tone="soft">Your account and all your groups, expenses, pool and borrowed money records will be deleted for good. Friends who joined your groups will lose them too. You cannot undo this.</Txt>
+        <Txt tone="soft">Your sign-in will be deleted first. After verification, your groups, expenses, pool and loans will be permanently removed. Friends will lose access to those groups. Records in groups owned by others stay there. You cannot undo this.</Txt>
+        <Btn small kind="outline" title="Request deletion by email" onPress={() =>
+          Linking.openURL('mailto:billbuddy87@gmail.com?subject=Account%20and%20Data%20Deletion')
+            .catch(() => setDeleteError('Email billbuddy87@gmail.com from your registered address.'))} />
         <PasswordField label="Enter your password to confirm" placeholder="Password" value={password}
           onChangeText={t => { setPassword(t); setDeleteError(null); }} />
       </Sheet>

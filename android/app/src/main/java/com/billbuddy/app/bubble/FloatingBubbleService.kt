@@ -639,7 +639,15 @@ class FloatingBubbleService : Service() {
 
         view.findViewById<TextView>(R.id.btnCloseQuickAdd)?.setOnClickListener { closeQuickAddForm() }
         val saveButton = view.findViewById<TextView>(R.id.btnSaveExpense)
-        saveButton?.setOnClickListener { saveExpense(view, saveButton) }
+        val contextKeys = listOf(BubblePrefs.KEY_USER_ID, BubblePrefs.KEY_OWNER_ID, BubblePrefs.KEY_SESSION_ID)
+        val wallet = contextKeys.map { BubblePrefs.prefs(this).getString(it, null) }
+        saveButton?.setOnClickListener {
+            if (wallet != contextKeys.map { BubblePrefs.prefs(this).getString(it, null) }) {
+                showStatus(view, "Account or group changed. Reopen the bubble.", isError = true)
+            } else {
+                saveExpense(view, saveButton, wallet)
+            }
+        }
 
         val userId = BubblePrefs.prefs(this).getString(BubblePrefs.KEY_USER_ID, null)
         when {
@@ -795,13 +803,14 @@ class FloatingBubbleService : Service() {
     // Saving
     // ─────────────────────────────────────────────────────────────────────
 
-    private fun saveExpense(formView: View, saveButton: TextView?) {
+    private fun saveExpense(formView: View, saveButton: TextView?, wallet: List<String?>) {
         if (isSaving) return
         val description = formView.findViewById<EditText>(R.id.etDescription)?.text?.toString()?.trim().orEmpty()
         val amountStr = formView.findViewById<EditText>(R.id.etAmount)?.text?.toString()?.trim()?.replace(',', '.').orEmpty()
         val amount = amountStr.toDoubleOrNull() ?: 0.0
 
         when {
+            description.length > 500 -> return showStatus(formView, "Use up to 500 characters", isError = true)
             description.isEmpty() -> return showStatus(formView, "Please enter a description", isError = true)
             !AMOUNT_PATTERN.matches(amountStr) || amount <= 0.0 ->
                 return showStatus(formView, "Enter an amount like 250 or 99.50", isError = true)
@@ -809,9 +818,7 @@ class FloatingBubbleService : Service() {
             selectedSplitWith.isEmpty() -> return showStatus(formView, "Choose at least one person to split with", isError = true)
         }
 
-        val prefs = BubblePrefs.prefs(this)
-        val userId = prefs.getString(BubblePrefs.KEY_USER_ID, null)
-        val sessionId = prefs.getString(BubblePrefs.KEY_SESSION_ID, null)
+        val (userId, ownerId, sessionId) = wallet
         if (userId.isNullOrEmpty() || sessionId.isNullOrEmpty()) {
             return showStatus(formView, "Open Bill Buddy and sign in first.", isError = true)
         }
@@ -835,6 +842,7 @@ class FloatingBubbleService : Service() {
             put("createdAt", now.time)
             put("sessionId", sessionId)
             put("userId", userId)
+            put("ownerId", ownerId)
         }
         if (!BubblePrefs.enqueue(this, queued)) {
             return showStatus(formView, "Too many unsynced expenses. Open Bill Buddy to sync them.", isError = true)

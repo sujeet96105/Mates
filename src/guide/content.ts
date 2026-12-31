@@ -76,26 +76,26 @@ export const GUIDE: GuideTopic[] = [
   },
   {
     id: 'expenses', icon: 'receipt', open: 'expenses',
-    en: { title: 'Expenses and insights', what: 'See, search and export everything you spent.', steps: ['Use search or the filter button to find an expense.', 'Tap an expense to see each person\'s share, or to delete it.', 'Insights shows which category took the most money.', 'Export PDF, at the end of the list, saves the history to Downloads.'] },
-    hi: { title: 'खर्च और Insights', what: 'सारे खर्च देखें, खोजें और PDF बनाएँ।', steps: ['खर्च ढूँढने के लिए सर्च या फ़िल्टर बटन का इस्तेमाल करें।', 'हर व्यक्ति का हिस्सा देखने या खर्च हटाने के लिए उस पर टैप करें।', 'Insights बताता है कि सबसे ज़्यादा पैसा किस चीज़ पर गया।', 'सूची के अंत में Export PDF से पूरा हिसाब Downloads में सेव होता है।'] },
+    en: { title: 'Expenses and insights', what: 'See, search and export your spending.', steps: ['Use search or the filter button to find an expense.', 'Tap an expense to see each person\'s share, or to delete it.', 'Insights shows which category took the most money.', 'Export PDF saves a report.', 'In Manage storage, choose a cutoff and review the count. Personal entries are deleted. Group owners can combine matching bills into permanent monthly summaries. Balances and pool records stay intact. A PDF cannot restore individual bills.'] },
+    hi: { title: 'खर्च और Insights', what: 'सारे खर्च देखें, खोजें और PDF बनाएँ।', steps: ['खर्च ढूँढने के लिए सर्च या फ़िल्टर बटन का इस्तेमाल करें।', 'हर व्यक्ति का हिस्सा देखने या खर्च हटाने के लिए उस पर टैप करें।', 'Insights बताता है कि सबसे ज़्यादा पैसा किस चीज़ पर गया।', 'Export PDF से रिपोर्ट सेव करें।', 'Manage storage में तारीख चुनकर रिकॉर्ड की गिनती देखें। निजी खर्च हट जाते हैं। ग्रुप का मालिक मिलते-जुलते खर्चों को मासिक सारांश में बदल सकता है। बकाया और पूल सुरक्षित रहते हैं। PDF से खर्च वापस नहीं ला सकते।'] },
   },
   {
     id: 'pool', icon: 'wallet', open: 'pool', shared: true,
     en: {
       title: 'Common pool', what: 'Everyone puts money together each month, and shared expenses are paid from it.',
-      steps: ['Tap Start common pool.', 'Tap Add money to pool, enter the amount from each person and choose who gave it.', 'When you add an expense, keep Common Pool under Who paid. The money is cut from the pool.', 'The Pool screen shows how much each person gave and used.', 'At month end, return what is left and tap Return money and close month.'],
+      steps: ['Tap Start common pool.', 'Tap Add money to pool, enter the amount from each person and choose who gave it.', 'When you add an expense, keep Common Pool under Who paid. The money is cut from the pool.', 'The Pool screen shows how much each person gave and used.', 'Return the leftover money before closing. Only the group owner can close or reopen a month.'],
       note: 'Example: 4 people give ₹5,000 each. You spend ₹17,000. ₹3,000 is left, so each gets ₹750 back. If the pool runs short, the app shows how much each person has to add. The app keeps the record only; it does not move money.',
     },
     hi: {
       title: 'Common Pool', what: 'हर महीने सब मिलकर पैसे जमा करते हैं और साझा खर्च उसी में से होते हैं।',
-      steps: ['Start common pool दबाएँ।', 'Add money to pool दबाएँ, हर व्यक्ति की रकम लिखें और चुनें कि किसने दिए।', 'खर्च जोड़ते समय Who paid में Common Pool रहने दें। पैसा पूल से कट जाएगा।', 'Pool स्क्रीन पर दिखता है कि किसने कितना दिया और कितना इस्तेमाल किया।', 'महीने के अंत में बचा पैसा लौटाएँ और Return money and close month दबाएँ।'],
+      steps: ['Start common pool दबाएँ।', 'Add money to pool दबाएँ, हर व्यक्ति की रकम लिखें और चुनें कि किसने दिए।', 'खर्च जोड़ते समय Who paid में Common Pool रहने दें। पैसा पूल से कट जाएगा।', 'Pool स्क्रीन पर दिखता है कि किसने कितना दिया और कितना इस्तेमाल किया।', 'महीना बंद करने से पहले बचा पैसा लौटाएँ। सिर्फ़ ग्रुप का मालिक महीना बंद या दोबारा खोल सकता है।'],
       note: 'उदाहरण: 4 लोग ₹5,000-₹5,000 देते हैं। खर्च ₹17,000 हुआ। ₹3,000 बचे, तो हर एक को ₹750 वापस मिलेंगे। पूल कम पड़े तो ऐप बताता है कि हर एक को कितना और देना है। ऐप सिर्फ़ हिसाब रखता है, पैसे ट्रांसफ़र नहीं करता।',
     },
   },
   {
     id: 'balances', icon: 'scale', open: 'balances', shared: true,
-    en: { title: 'Balances', what: 'Shows who has to pay whom.', steps: ['By payer shows what each pair owes. Simplified adjusts across the group. Pay using only one list.', 'Each person shows what they paid and what their share is.'], note: 'Only expenses paid from someone\'s own pocket count here. Pool expenses are already paid.' },
-    hi: { title: 'Balances', what: 'किसे किसको कितने पैसे देने हैं, यह दिखाता है।', steps: ['By payer में हर जोड़ी का हिसाब है। Simplified में पूरे ग्रुप का हिसाब जुड़ता है। भुगतान सिर्फ़ एक सूची के अनुसार करें।', 'Each person में दिखता है कि किसने कितना दिया और उसका हिस्सा कितना है।'], note: 'यहाँ सिर्फ़ वे खर्च गिने जाते हैं जो किसी ने अपनी जेब से दिए। पूल के खर्च पहले ही चुकाए जा चुके होते हैं।' },
+    en: { title: 'Balances', what: 'Shows who has to pay whom.', steps: ['Who pays whom shows the amount due between each pair after subtracting what they owe each other.', 'Tap a pair to see the bills. The owner records a full or partial payment after receiving it. No funds are transferred.', 'Use Undo in Payment history to reverse a mistake. Each person shows both amounts due and amounts to receive.'], note: 'Only expenses paid from someone\'s own pocket count here. Pool expenses are already paid.' },
+    hi: { title: 'Balances', what: 'किसे किसको कितने पैसे देने हैं, यह दिखाता है।', steps: ['Who pays whom में हर जोड़ी का आपसी हिसाब जोड़कर दिखता है कि किसे कितना देना है।', 'हर जोड़ी के खर्च देखने के लिए Details दबाएँ। पैसे मिलने के बाद मालिक Settle up से पूरी या आंशिक रकम दर्ज कर सकता है। ऐप पैसे नहीं भेजता।', 'गलती सुधारने के लिए Payment history में Undo दबाएँ।'], note: 'यहाँ सिर्फ़ वे खर्च गिने जाते हैं जो किसी ने अपनी जेब से दिए। पूल के खर्च पहले ही चुकाए जा चुके होते हैं।' },
   },
   {
     id: 'borrow', icon: 'handshake', open: 'borrow',
@@ -104,8 +104,8 @@ export const GUIDE: GuideTopic[] = [
   },
   {
     id: 'bubble', icon: 'bubble', open: 'profile',
-    en: { title: 'Floating bubble', what: 'Add an expense from any screen without opening the app.', steps: ['Open your profile and turn on the floating bubble.', 'Allow "Display over other apps" when asked.', 'Tap the bubble, enter the expense and save.', 'Drag it to the bottom of the screen to hide it.'] },
-    hi: { title: 'Floating bubble', what: 'ऐप खोले बिना किसी भी स्क्रीन से खर्च जोड़ें।', steps: ['अपनी प्रोफ़ाइल खोलें और floating bubble चालू करें।', 'पूछने पर "Display over other apps" की अनुमति दें।', 'बबल पर टैप करें, खर्च लिखें और सेव करें।', 'छिपाने के लिए उसे स्क्रीन के नीचे तक खींचें।'] },
+    en: { title: 'Floating bubble', what: 'Add an expense from any screen without opening the app.', steps: ['Open your profile and turn on the floating bubble.', 'Allow "Display over other apps" when asked.', 'Tap the bubble, enter the expense and save.', 'Offline entries stay on this device. Open the same wallet online and check Expenses. Use Retry sync instead of entering the bill again.', 'Drag it to the bottom of the screen to hide it.'] },
+    hi: { title: 'Floating bubble', what: 'ऐप खोले बिना किसी भी स्क्रीन से खर्च जोड़ें।', steps: ['अपनी प्रोफ़ाइल खोलें और floating bubble चालू करें।', 'पूछने पर "Display over other apps" की अनुमति दें।', 'बबल पर टैप करें, खर्च लिखें और सेव करें।', 'ऑफ़लाइन खर्च इसी फ़ोन पर रहते हैं। इंटरनेट आने पर उसी वॉलेट में Expenses खोलें। खर्च दोबारा जोड़ने के बजाय Retry sync दबाएँ।', 'छिपाने के लिए उसे स्क्रीन के नीचे तक खींचें।'] },
   },
   {
     id: 'profile', icon: 'palette', open: 'profile',

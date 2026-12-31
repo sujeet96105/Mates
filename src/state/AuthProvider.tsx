@@ -121,11 +121,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setDeleting(true);
     try {
       await deleteAccountAndData();
-      showMessage({ title: 'Account deleted', message: 'Your account and data have been removed.', variant: 'success' });
+      showMessage({ title: 'Account deleted', message: 'Your sign-in was deleted. Your data is queued for cleanup.', variant: 'success' });
       return null;
     } catch (error) {
       const message = errorText(error);
-      showMessage({ title: 'Account not fully deleted', message: 'Check your internet connection and try again.', variant: 'error', durationMs: 6000 });
+      showMessage({ title: 'Deletion not confirmed', message: 'If you can still sign in, your data is intact. Check your connection or email billbuddy87@gmail.com.', variant: 'error', durationMs: 6000 });
       return message;
     } finally {
       setDeleting(false);

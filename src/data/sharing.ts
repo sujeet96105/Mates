@@ -85,10 +85,11 @@ export const forgetGroup = (db: Firestore, uid: string, groupId: string) =>
   });
 
 /** Owner only: removes the friend, their access (if they joined) and their pending invites. */
-export async function removeFriend(db: Firestore, ownerUid: string, groupId: string, name: string, members: Members) {
+export async function removeFriend(db: Firestore, ownerUid: string, groupId: string, name: string, members: Members, keepName = false) {
   const pending = await findInviteIds(db, ownerUid, groupId, name);
   await runTransaction(db, async tx => {
-    const changes: Record<string, any> = { roommates: arrayRemove(name), updatedAt: new Date() };
+    const changes: Record<string, any> = { updatedAt: new Date() };
+    if (!keepName) changes.roommates = arrayRemove(name);
     Object.keys(members).filter(uid => members[uid]?.name === name)
       .forEach(uid => { changes[`members.${uid}`] = deleteField(); });
     tx.update(groupRef(db, ownerUid, groupId), changes);

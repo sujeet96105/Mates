@@ -28,7 +28,7 @@ jest.mock('../src/native/FloatingBubble', () => ({
 let mockUser: any = { uid: 'u1', displayName: 'A', email: 'a@x.test' };
 jest.mock('../src/state/AuthProvider', () => ({ useAuth: () => ({ user: mockUser, isLoading: false }) }));
 jest.mock('../src/state/AppStateProvider', () => ({
-  useAppState: () => ({ activeSessionId: 's1', categories: ['Food'], friends: ['A', 'B'], isLoading: mockGroupLoading }),
+  useAppState: () => ({ activeOwnerId: 'u1', activeSessionId: 's1', categories: ['Food'], friends: ['A', 'B'], isLoading: mockGroupLoading }),
 }));
 let mockGroupLoading = false;
 const mockShowMessage = jest.fn();
@@ -76,7 +76,7 @@ describe('BubbleProvider', () => {
   it('restores the enabled state, syncs user context and starts the bubble', async () => {
     const tree = await renderProvider();
     expect(ctxValue.bubbleEnabled).toBe(true);
-    expect(mockNative.saveUserInfo).toHaveBeenCalledWith('u1', 'A', 's1', ['Food'], ['A', 'B']);
+    expect(mockNative.saveUserInfo).toHaveBeenCalledWith('u1', 'A', 's1', ['Food'], ['A', 'B'], 'u1');
     expect(mockNative.startBubble).toHaveBeenCalled();
     act(() => tree.unmount());
   });
@@ -99,7 +99,7 @@ describe('BubbleProvider', () => {
     expect(setDoc).toHaveBeenCalledTimes(1);
     expect(doc).toHaveBeenCalledWith({}, 'expenses', 'q1');
     expect((setDoc as jest.Mock).mock.calls[0][1]).toMatchObject({ description: 'Cab', date: '2026-01-04', userId: 'u1' });
-    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith(['q1', 'q2']);
+    expect(mockNative.removePendingExpenses).toHaveBeenCalledWith(['q1']);
     expect(mockShowMessage).toHaveBeenCalledWith(expect.objectContaining({ title: 'Quick-add synced' }));
     act(() => tree.unmount());
   });

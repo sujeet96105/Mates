@@ -12,6 +12,16 @@ service cloud.firestore {
     function isUser(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
+    // A request is not proof of deletion. Only the trusted cleanup job can
+    // read it and must check Firebase Auth separately before touching data.
+    match /accountDeletionRequests/{uid} {
+      allow create, update: if isUser(uid)
+        && request.auth.token.email_verified == true
+        && request.time.toMillis() - request.auth.token.auth_time * 1000 <= 120000
+        && request.resource.data.keys().hasOnly(['email', 'requestedAt'])
+        && request.resource.data.email == request.auth.token.email.lower()
+        && request.resource.data.requestedAt == request.time;
+    }
     function isMemberOf(group) {
       return request.auth != null && request.auth.uid in group.get('members', {});
     }
@@ -22,6 +32,13 @@ service cloud.firestore {
     function isEmail(email) {
       return request.auth != null && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == email;
+    }
+    // Financial maps are optional on groups created by earlier versions.
+    function validMoneyMaps(d) {
+      let pool = d.get('pool', {});
+      return pool is map && pool.get('enabled', false) is bool
+        && pool.get('contributions', {}) is map && pool.get('closed', {}) is map
+        && d.get('loans', {}) is map;
     }
 
     // Your own user document. The app can never set or change 'role'.
@@ -34,7 +51,9 @@ service cloud.firestore {
     // Everything below it, including the groups you own. {collection} is needed: a plain
     // {document=**} also matches the user document itself and would skip the 'role' check.
     match /users/{uid}/{collection}/{document=**} {
-      allow read, write: if isUser(uid);
+      allow read, delete: if isUser(uid);
+      allow create, update: if isUser(uid)
+        && (collection != 'sessions' || validMoneyMaps(request.resource.data));
     }
 
     // Groups owned by someone else.
@@ -67,13 +86,25 @@ service cloud.firestore {
       function fits() {
         let d = request.resource.data;
         return d.get('roommates', []) is list && d.get('roommates', []).size() <= 100
-          && d.get('pool', {}) is map && d.get('loans', {}) is map
+          && validMoneyMaps(d)
           && d.get('pool', {}).get('contributions', {}).size() <= 3000
           && d.get('loans', {}).size() <= 2000;
       }
+      // Closing/reopening a month belongs to the owner. Keep member writes
+      // compatible with the app's multi-person contributions and single-loan edits.
+      function memberMoneyChanges() {
+        let before = resource.data.get('pool', {});
+        let after = request.resource.data.get('pool', {});
+        let contributions = after.get('contributions', {}).diff(before.get('contributions', {}));
+        let loans = request.resource.data.get('loans', {}).diff(resource.data.get('loans', {}));
+        return after.diff(before).affectedKeys().hasOnly(['enabled', 'contributions'])
+          && contributions.removedKeys().size() <= 1
+          && contributions.changedKeys().size() == 0
+          && loans.affectedKeys().size() <= 1;
+      }
       // Members use the pool and borrowed-money records and can add friends, but not remove them.
       function edits() {
-        return isMemberOf(resource.data) && fits()
+        return groupId != 'solo' && isMemberOf(resource.data) && fits() && memberMoneyChanges()
           && changed().hasOnly(['roommates', 'pool', 'loans', 'updatedAt'])
           && request.resource.data.get('roommates', []).hasAll(resource.data.get('roommates', []));
       }
@@ -105,25 +136,55 @@ service cloud.firestore {
         let d = request.resource.data;
         return d.keys().hasAll(['amount', 'category', 'date', 'description', 'id', 'paidBy',
             'splitWith', 'time', 'userId', 'firestoreId'])
+          && d.firestoreId == expenseId && d.id is number
+          && d.get('createdAt', 0) is number
           && d.amount is number && d.description is string && d.category is string
           && d.date is string && d.time is string && d.paidBy is string
           && d.userId is string && d.splitWith is list && d.splitWith.size() <= 100
-          && d.amount > 0 && d.amount < 10000000000000
+          && d.amount > 0 && d.amount < 10000000000000 && d.paidBy.size() > 0
           && d.description.size() <= 500 && d.category.size() <= 200 && d.paidBy.size() <= 200
           && d.date.size() <= 40 && d.time.size() <= 40;
       }
+      function knownFields(keys) {
+        return keys.hasOnly(['amount', 'category', 'date', 'description', 'id', 'paidBy',
+          'splitWith', 'time', 'userId', 'firestoreId', 'createdAt', 'createdBy', 'sessionId', 'archived', 'editedBy', 'editedAt']);
+      }
+      function validEdit(d) {
+        return (!('editedAt' in d) && !('editedBy' in d))
+          || (d.editedAt is int && d.editedAt > 0 && isUser(d.editedBy));
+      }
+      function normalExpense(d) {
+        return d.get('archived', false) == false && d.id > 0
+          && d.get('sessionId', 'legacy') is string;
+      }
+      function validSummary(d) {
+        return d.get('archived', false) == true && isUser(d.userId)
+          && !('createdBy' in d) && d.id == 0 && d.sessionId is string
+          && d.sessionId != 'solo' && d.paidBy != 'Common Pool'
+          && d.splitWith.size() > 0 && d.splitWith[0] == d.paidBy
+          && d.description == 'Monthly summary' && d.time == ''
+          && exists(/databases/$(database)/documents/users/$(d.userId)/sessions/$(d.sessionId));
+      }
+      function memberAuthor(d) {
+        return isUser(d.get('createdBy', '')) && d.sessionId != 'solo'
+          && isGroupMember(d.userId, d.sessionId);
+      }
       allow read: if isUser(resource.data.userId)
         || isGroupMember(resource.data.userId, resource.data.sessionId);
-      allow create: if hasRequiredExpenseFields() && (isUser(request.resource.data.userId)
-        || (isUser(request.resource.data.createdBy)
-          && isGroupMember(request.resource.data.userId, request.resource.data.sessionId)));
-      allow update: if (isUser(resource.data.userId) && isUser(request.resource.data.userId))
-        || (isUser(resource.data.createdBy)
-          && hasRequiredExpenseFields()
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'sessionId', 'createdBy'])
-          && isGroupMember(resource.data.userId, resource.data.sessionId));
+      allow create: if request.auth != null && hasRequiredExpenseFields()
+        && knownFields(request.resource.data.keys()) && validEdit(request.resource.data)
+        && (validSummary(request.resource.data) || (normalExpense(request.resource.data)
+          && (isUser(request.resource.data.userId) || memberAuthor(request.resource.data))));
+      // Idempotent bubble retries are updates. Never allow a normal write to
+      // turn an expense into a summary, or change who owns the record.
+      allow update: if request.auth != null && resource.data.get('archived', false) == false
+        && (isUser(resource.data.userId) || memberAuthor(resource.data))
+        && hasRequiredExpenseFields() && normalExpense(request.resource.data) && validEdit(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['amount', 'category', 'date', 'description', 'paidBy', 'splitWith', 'time', 'editedAt', 'editedBy']);
+      // Owners must still be able to delete their entire group or account.
       allow delete: if isUser(resource.data.userId)
-        || (isUser(resource.data.createdBy) && isGroupMember(resource.data.userId, resource.data.sessionId));
+        || (resource.data.get('archived', false) == false && memberAuthor(resource.data));
     }
 
     // Old top-level sessions, kept so account deletion can clean them up.

@@ -6,13 +6,14 @@ import { byNewest, categoryEmoji } from '../domain/expenseList';
 import { loanRemaining, loanRepaid, sortLoans, type Loan } from '../domain/loans';
 import { formatMoney } from '../domain/money';
 import { computePoolMonth, monthLabel, monthOf, type Contribution, type PoolMonth } from '../domain/pool';
-import type { Expense } from '../domain/types';
+import type { Expense, Payment } from '../domain/types';
 import { LOGO_DATA_URI } from './logo';
 
 export interface ReportData {
   groupName: string;
   friends: string[];
   expenses: Expense[];
+  paymentHistory?: Payment[];
   contributions: Contribution[];
   loans: Loan[];
   /** YYYY-MM-DD */
@@ -39,10 +40,10 @@ const avatar = (name: string) => `<span class="av">${esc(Array.from(name.trim())
 const section = (title: string, help: string, body: string) =>
   `<section><h2>${title}</h2>${help ? `<p class="help">${help}</p>` : ''}${body}</section>`;
 
-function eachPerson(expenses: Expense[], friends: string[], hasPool: boolean) {
-  const people = Object.entries(computeBalances(expenses, friends));
+function eachPerson(expenses: Expense[], friends: string[], hasPool: boolean, history: Payment[]) {
+  const people = Object.entries(computeBalances(expenses, friends, history));
   if (people.length === 0) return '';
-  return section('Each person', `Paid − own share = result. “Gets back” means this person paid more than their share.${hasPool ? ' Pool expenses are not counted here.' : ''}`, `<table class="people">
+  return section('Each person', `${history.some(p => !p.voidedAt) ? 'Result includes recorded repayments. Payments do not increase spending.' : 'Paid minus own share gives the result.'}${hasPool ? ' Pool expenses are not counted here.' : ''}`, `<table class="people">
     <thead><tr><th>Name</th><th class="r">Paid</th><th class="r">Own share</th><th class="r">Result</th></tr></thead>
     <tbody>${people.map(([name, b]) => `<tr>
       <td><div class="who">${avatar(name)}<b>${esc(name)}</b></div></td>
@@ -107,7 +108,7 @@ function allExpenses(expenses: Expense[], friends: string[], solo?: boolean) {
     const key = monthOf(e.date) ?? '';
     months.set(key, [...(months.get(key) ?? []), e]);
   });
-  return section('All expenses', 'Newest first.', [...months].map(([month, list]) => `<table class="list">
+  return section('All expenses', expenses.some(e => e.archived) ? 'Monthly summaries replace cleared bills and show the last included date.' : 'Newest first.', [...months].map(([month, list]) => `<table class="list">
     <colgroup><col style="width:62px"><col>${solo ? '' : '<col style="width:105px"><col style="width:165px">'}<col style="width:104px"></colgroup>
     <thead><tr class="month"><th colspan="${solo ? 2 : 4}">${month ? monthLabel(month) : 'No date'}</th><th class="r">${money(sumPaise(list) / 100)}</th></tr>
       <tr><th>Date</th><th>What for</th>${solo ? '' : '<th>Paid by</th><th>Shared by</th>'}<th class="r">Amount</th></tr></thead>
@@ -116,13 +117,13 @@ function allExpenses(expenses: Expense[], friends: string[], solo?: boolean) {
       ${solo ? '' : `<td>${esc(e.paidBy)}</td><td>${sharedBy(e, friends)}</td>`}<td class="r"><b>${money((toPaise(e.amount) || 0) / 100)}</b></td></tr>`).join('')}</tbody></table>`).join(''));
 }
 
-export function buildReportHtml({ groupName, friends, expenses: raw, contributions, loans, today, solo }: ReportData): string {
+export function buildReportHtml({ groupName, friends, expenses: raw, contributions, loans, today, solo, paymentHistory: history = [] }: ReportData): string {
   const expenses = dedupeExpenses(raw).sort(byNewest);
   const total = sumPaise(expenses);
   const dates = expenses.map(e => normalizeDateKey(e.date)).filter((d): d is string => !!d).sort();
   const first = fullDate(dates[0]);
   const last = fullDate(dates[dates.length - 1]);
-  const people = friends.length || Object.keys(computeBalances(expenses, friends)).length;
+  const people = friends.length || Object.keys(computeBalances(expenses, friends, history)).length;
   const hasPool = expenses.some(isPoolExpense);
 
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>${esc(groupName)}</title><style>${CSS}</style></head><body>
@@ -131,9 +132,9 @@ export function buildReportHtml({ groupName, friends, expenses: raw, contributio
       <h1>${esc(groupName)}</h1>
       <p>${first === last ? first : `${first} to ${last}`}</p>
       <div class="facts"><div class="main"><small>Total spent</small><b>${money(total / 100)}</b></div>
-        <div><small>Expenses</small><b>${expenses.length}</b></div>${solo ? '' : `<div><small>People</small><b>${people}</b></div>`}</div>
+        <div><small>${expenses.some(e => e.archived) ? 'Records' : 'Expenses'}</small><b>${expenses.length}</b></div>${solo ? '' : `<div><small>People</small><b>${people}</b></div>`}</div>
     </header>
-    ${solo ? '' : eachPerson(expenses, friends, hasPool)}
+    ${solo ? '' : eachPerson(expenses, friends, hasPool, history)}
     ${whereItWent(expenses, total)}
     ${pool(expenses, contributions, friends)}
     ${borrowed(loans, solo)}

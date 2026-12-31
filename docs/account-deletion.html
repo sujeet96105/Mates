@@ -28,7 +28,7 @@
       <div class="pill">Bill Buddy · Privacy & Deletion</div>
       <h1>Account & Data Deletion Request</h1>
       <p>
-        You can permanently delete your account and all associated data at any time. Deletion is immediate and irreversible.
+        You can permanently delete your account and all associated data at any time. Account deletion is permanent. Data cleanup follows separately.
         This page explains the steps and the data removed as part of our commitment to Google Play's Data Safety policy.
       </p>
 
@@ -37,7 +37,7 @@
         <ol class="list">
           <li>Open the app and tap the profile icon at the top right.</li>
           <li>Tap <strong>Delete my account</strong>.</li>
-          <li>Enter your password and tap <strong>Delete forever</strong>. We will first delete your Firestore data, then your Firebase Authentication account.</li>
+          <li>Enter your password and tap <strong>Delete forever</strong>. We queue your request and delete your Firebase Authentication account first. Your stored data is removed only after we independently confirm the account no longer exists.</li>
         </ol>
         <p>If you cannot access the app, request deletion via email (see below). We will verify ownership and process the deletion promptly.</p>
       </div>
@@ -53,7 +53,7 @@
 
       <div class="section">
         <h2>Retention period</h2>
-        <p>We retain your data for <strong>0 days</strong>. Data is deleted immediately after the request is confirmed.</p>
+        <p>Stored data remains until the cleanup job verifies account deletion and finishes. If verification fails, cleanup is deferred. Email us for confirmation or assistance.</p>
       </div>
 
       <div class="section contact">

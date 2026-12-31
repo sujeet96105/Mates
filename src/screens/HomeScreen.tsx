@@ -3,7 +3,8 @@ import { StyleSheet, View } from 'react-native';
 import { useAppState } from '../state/AppStateProvider';
 import { useTheme } from '../theme/useTheme';
 import { useGroupMoney } from '../state/GroupMoneyProvider';
-import { dedupeExpenses } from '../domain/balances';
+import { useAuth } from '../state/AuthProvider';
+import { dedupeExpenses, totalsFor } from '../domain/balances';
 import { todayKey } from '../domain/dates';
 import { totalPending } from '../domain/loans';
 import { formatMoney } from '../domain/money';
@@ -13,6 +14,7 @@ import { Btn, Card, Row, Screen, Txt } from '../ui/kit';
 import { byNewest } from '../domain/expenseList';
 import { ExpenseRow } from './ExpenseRow';
 import { InviteCards } from './InviteCards';
+import { UpdateNotice } from '../ui/UpdateNotice';
 import { useNav } from './nav';
 import { WalletCards } from './WalletCards';
 import { monthSpent } from '../state/useMonthSpent';
@@ -27,7 +29,7 @@ export const Bar: React.FC<{ part: number; color: string; track: string }> = ({ 
 
 const HomeScreen: React.FC = () => {
   const { colors } = useTheme();
-  const { expenses, friends, settlements, solo, setSolo, isLoading, groupName, monthTotals } = useAppState();
+  const { expenses, friends, settlements: payments, solo, setSolo, isLoading, groupName, monthTotals, isGroupOwner, members, summaryData, outbox } = useAppState();
   const { contributions, closedMonths, loans, ...money } = useGroupMoney();
   const poolEnabled = money.poolEnabled && !solo;
   const nav = useNav();
@@ -36,13 +38,19 @@ const HomeScreen: React.FC = () => {
 
   const pool = useMemo(() => computePoolMonth(expenses, contributions, friends, month), [expenses, contributions, friends, month]);
   const lastPool = useMemo(() => computePoolMonth(expenses, contributions, friends, lastMonth), [expenses, contributions, friends, lastMonth]);
-  const recent = useMemo(() => dedupeExpenses(expenses).sort(byNewest).slice(0, 4), [expenses]);
+  const recent = useMemo(() => dedupeExpenses(expenses).filter(e => !e.archived).sort(byNewest).slice(0, 4), [expenses]);
   // Right after switching, the total is known before the list has arrived.
   const counted = useMemo(() => monthSpent(expenses), [expenses]);
   const spent = isLoading ? (solo ? monthTotals.solo : monthTotals.group) : counted;
 
-  const payments = settlements.filter(x => 'from' in x) as { key: string; from: string; to: string; amount: number }[];
   const pending = totalPending(loans);
+  const { user } = useAuth();
+  const name = user?.displayName?.trim().toLowerCase();
+  const linked = Object.values(members).map(m => m.name);
+  const matches = isGroupOwner ? friends.filter(f => !linked.includes(f) &&
+    (f.toLowerCase() === name || f.toLowerCase() === name?.split(' ')[0])) : [];
+  const me = members[user?.uid ?? '']?.name ?? (matches.length === 1 ? matches[0] : undefined);
+  const personal = me && !solo && summaryData[me] ? totalsFor(payments, me) : null;
 
   const steps = solo ? [
     { done: expenses.length > 0, title: 'Add your first expense', text: 'Only the amount is needed', go: nav.openAddExpense },
@@ -66,6 +74,7 @@ const HomeScreen: React.FC = () => {
 
   return (
     <Screen>
+      <UpdateNotice />
       <InviteCards />
 
       <WalletCards solo={solo} groupName={groupName} soloSpent={solo ? spent : monthTotals.solo} groupSpent={solo ? monthTotals.group : spent}
@@ -82,6 +91,19 @@ const HomeScreen: React.FC = () => {
       </WalletCards>
 
       {!isLoading && <>
+      {outbox?.pending.length > 0 && <Card>
+        <Txt bold>{outbox.pending.length} waiting to sync</Txt>
+        <Txt tone="soft">Saved on this device. Keep this wallet open while online.</Txt>
+        <Btn kind="outline" small title="Retry sync" onPress={outbox.retrySync} />
+      </Card>}
+      {personal && me && <Card onPress={() => nav.goTo('balances')} label="Your outstanding balances">
+        <Row style={s.between}><Txt bold>{me} · All time</Txt><Icon name="right" color={colors.textSecondary} size={18} /></Row>
+        <Row style={s.overview}>
+          <View style={s.flex}><Txt tone="soft" size={13}>You get</Txt><Txt bold tone="success" size={17}>{formatMoney(personal.incoming)}</Txt></View>
+          <View style={s.flex}><Txt tone="soft" size={13}>You owe</Txt><Txt bold tone="error" size={17}>{formatMoney(personal.outgoing)}</Txt></View>
+          <View style={s.flex}><Txt tone="soft" size={13}>Your share</Txt><Txt bold size={17}>{formatMoney(summaryData[me].owes)}</Txt></View>
+        </Row>
+      </Card>}
       {steps.some((x, i) => (solo || i !== 1) && !x.done) && (
         <Card>
           <Txt bold size={16}>Get started</Txt>
@@ -98,7 +120,7 @@ const HomeScreen: React.FC = () => {
       )}
 
       {poolEnabled && lastPool.left > 0 && !closedMonths[lastMonth] &&
-        link('wallet', `${formatMoney(lastPool.left)} left from ${monthLabel(lastMonth)}`, 'Return it, then close the month', () => nav.goTo('pool'))}
+        link('wallet', `${formatMoney(lastPool.left)} left from ${monthLabel(lastMonth)}`, isGroupOwner ? 'Return it, then close the month' : 'View the pool breakdown', () => nav.goTo('pool'))}
 
       {recent.length > 0 && (
         <Card>
@@ -122,6 +144,7 @@ const HomeScreen: React.FC = () => {
 
 const s = StyleSheet.create({
   flex: { flex: 1 },
+  overview: { marginTop: 10 },
   white: { color: '#FFFFFF' },
   between: { justifyContent: 'space-between' },
   bar: { height: 8, borderRadius: 4, overflow: 'hidden', marginVertical: 10 },

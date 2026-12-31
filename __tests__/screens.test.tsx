@@ -2,7 +2,7 @@ import React from 'react';
 import ReactTestRenderer, { act } from 'react-test-renderer';
 import { Text } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { setDoc } from 'firebase/firestore';
+import { runTransaction, setDoc } from 'firebase/firestore';
 import { todayKey } from '../src/domain/dates';
 
 const month = todayKey().slice(0, 7);
@@ -89,6 +89,19 @@ it('pool shows equal returns and closes the month with its totals', async () => 
   expect(mockMoney.closeMonth).toHaveBeenCalledWith(month, { contributed: 20000, spent: 17000, left: 3000 });
 });
 
+it('keeps member contributions available but reserves month controls for the owner', async () => {
+  mockApp.isGroupOwner = false;
+  await show(<PoolScreen />);
+  expect(texts()).toContain('Add money to pool');
+  expect(texts()).not.toContain('Return money and close month');
+  expect(texts()).toContain('The group owner can close this month.');
+  act(() => tree.unmount());
+  mockMoney.closedMonths[month] = { contributed: 20000, spent: 17000, left: 3000, closedAt: 1 };
+  await show(<PoolScreen />);
+  expect(texts()).toContain('Month closed');
+  expect(texts()).not.toContain('Reopen month');
+});
+
 it('adds the same contribution for everyone', async () => {
   await show(<PoolScreen />);
   await press('Add money to pool');
@@ -140,14 +153,14 @@ describe('just me mode', () => {
 
   it('brings the other card to the front from both sides', async () => {
     await show(<HomeScreen />);
-    await press('Switch to Flat 302, ₹17,000 spent this month');
+    await press('Switch to Flat 302, Last seen ₹17,000 this month');
     expect(mockApp.setSolo).toHaveBeenLastCalledWith(false);
     act(() => tree.unmount());
     Object.assign(mockApp, { solo: false, isLoading: true, expenses: [] }); // just switched: total first, list later
     await show(<HomeScreen />);
     expect(texts()).toContain('₹17,000');
     expect(texts()).not.toContain('Get started');
-    await press('Switch to My expenses, ₹250 spent this month');
+    await press('Switch to My expenses, Last seen ₹250 this month');
     expect(mockApp.setSolo).toHaveBeenLastCalledWith(true);
   });
 
@@ -213,6 +226,7 @@ it('renders expenses, balances, group and every guide topic in both languages', 
   mockApp.summaryData = { Aman: { paid: 200, owes: 100, balance: 100 }, Rahul: { paid: 0, owes: 100, balance: -100 } };
   await show(<BalancesScreen />);
   expect(texts()).toContain('Has to pay');
+  expect(texts()).not.toMatch(/Simplified|Use one list only/);
   act(() => tree.unmount());
   await show(<GroupPage visible onClose={jest.fn()} />);
   expect(texts()).toContain('Flat 302');
@@ -262,4 +276,36 @@ it('a member can leave but not remove friends or delete the group', async () => 
   await expect(press('Delete Flat 302')).rejects.toThrow('No button');
   await press('Leave');
   expect(mockSharing.leave).toHaveBeenCalledWith('s1');
+});
+
+it('previews cleanup only for owners and keeps pool expenses protected', async () => {
+  mockApp.expensesSynced = true;
+  await show(<ExpensesScreen />);
+  await press('Manage storage');
+  await press('All time');
+  expect(texts()).toContain('No eligible entries');
+  expect(texts()).not.toContain('Delete all');
+  act(() => tree.unmount());
+  mockApp.isGroupOwner = false;
+  await show(<ExpensesScreen />);
+  expect(texts()).not.toContain('Manage storage');
+});
+
+it('requires sync and review before clearing and cancels if PDF export fails', async () => {
+  mockApp.expensesSynced = false;
+  mockApp.expenses = [1, 2].map(id => ({ ...mockApp.expenses[0], id, firestoreId: 'x' + id,
+    userId: 'u1', sessionId: 's1', paidBy: 'Aman', date: '2022-01-04' }));
+  await show(<ExpensesScreen />);
+  await press('Manage storage');
+  expect(texts()).toContain('wait for all expenses to sync');
+  act(() => tree.unmount());
+  mockApp.expensesSynced = true;
+  await show(<ExpensesScreen />);
+  await press('Manage storage');
+  expect(texts()).toContain('2 entries will become 1');
+  await press('Review cleanup');
+  expect(texts()).toContain('Confirm cleanup');
+  await press('Export PDF & clear');
+  expect(texts()).toContain('Nothing was cleared');
+  expect(runTransaction).not.toHaveBeenCalled();
 });

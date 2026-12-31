@@ -6,11 +6,9 @@ import {
   collection,
   doc,
   setDoc,
-  getDocs,
   getDocsFromServer,
   query,
   where,
-  deleteDoc,
   onSnapshot,
   writeBatch,
   DocumentData,
@@ -21,11 +19,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppMessage } from '../ui/AppMessage';
 import { DEFAULT_CATEGORIES, POOL_NAME, SOLO_ID, SOLO_NAME } from '../domain/types';
 import type { Expense, ExpenseSession, SettlementItem, SummaryData } from '../domain/types';
+import { readPayments } from '../data/payments';
+import type { Payment } from '../domain/types';
 import { computeBalances, directSettlements } from '../domain/balances';
 import { useMonthSpent } from './useMonthSpent';
 import { cleanExpense, cleanMembers, cleanNames } from '../data/clean';
 import { findInviteIds, forgetGroup, groupRef, rememberGroupOwners, removeFriend, type Members } from '../data/sharing';
-import { buildExpense, saveExpense, type NewExpenseInput } from '../data/expenseRepository';
+import { enqueueExpense } from '../data/outbox';
+import { useOutbox } from './useOutbox';
+import { buildExpense, changeExpense, type NewExpenseInput } from '../data/expenseRepository';
 
 export type AddExpenseResult = { ok: true; pendingSync: boolean } | { ok: false; error: string };
 
@@ -35,6 +37,8 @@ interface AppStateContextType {
   setActiveTab: React.Dispatch<React.SetStateAction<string>>;
   handleTabChange: (tab: string) => void;
   expenses: Expense[];
+  expensesSynced: boolean;
+  outbox: ReturnType<typeof useOutbox>;
   setExpenses: React.Dispatch<React.SetStateAction<Expense[]>>;
   friends: string[];
   setFriends: React.Dispatch<React.SetStateAction<string[]>>;
@@ -44,14 +48,15 @@ interface AppStateContextType {
 
   summaryData: SummaryData;
   settlements: SettlementItem[];
+  paymentHistory: Payment[];
   categories: string[];
   setCategories: React.Dispatch<React.SetStateAction<string[]>>;
   isLoading: boolean;
   /** Adds a category for this user. Returns its (trimmed) name, or null when the name is empty. */
   addCategory: (name: string) => string | null;
   /** Validates and saves an expense in the active group. */
-  addExpense: (input: NewExpenseInput) => Promise<AddExpenseResult>;
-  handleRemoveExpense: (id?: number) => void;
+  addExpense: (input: NewExpenseInput, editing?: Expense) => Promise<AddExpenseResult>;
+  handleRemoveExpense: (id?: string) => void;
   // Sessions
   sessions: ExpenseSession[];
   activeSessionId: string | null;
@@ -91,6 +96,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [activeTab, setActiveTab] = useState('home');
   const handleTabChange = useCallback((tab: string) => setActiveTab(tab), []);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [expensesSynced, setExpensesSynced] = useState(false);
   const [friends, setFriends] = useState<string[]>([]);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   // The user whose groups have arrived (or failed to). Compared with the signed-in user, so the
@@ -104,6 +110,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // the offline cache), so a missing group is really gone.
   const [own, setOwn] = useState<GroupList>(NO_GROUPS);
   const [joined, setJoined] = useState<GroupList>(NO_GROUPS);
+  const [paymentHistory, setPaymentHistory] = useState<Payment[]>([]);
   const [members, setMembers] = useState<Members>({});
   // Which group's friends and expenses have arrived. Compared with the open group, so there is no
   // moment where a new group is shown empty before its data.
@@ -117,8 +124,10 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const shared = sessions.filter(x => x.sessionId !== SOLO_ID);
   const group = solo ? shared.find(x => x.sessionId === lastGroup.current) ?? shared[0] : activeSession;
   const groupName = group?.sessionName ?? 'With friends';
-  const soloSpent = useMonthSpent(uid, SOLO_ID);
-  const groupSpent = useMonthSpent(group?.userId, group?.sessionId);
+  const ready = !!uid && loadedUser === uid && loadedGroup === activeSessionId;
+  const outbox = useOutbox(uid, activeOwnerId, activeSessionId, ready && expensesSynced, expenses);
+  const soloSpent = useMonthSpent(uid, SOLO_ID, ready && solo ? expenses : null);
+  const groupSpent = useMonthSpent(group?.userId, group?.sessionId, ready && !solo ? expenses : null);
   const monthTotals = useMemo(() => ({ solo: soloSpent, group: groupSpent }), [soloSpent, groupSpent]);
 
   // Groups just created or joined here that the listeners may not have delivered yet.
@@ -289,6 +298,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const activeName = useRef('');
   activeName.current = activeSession?.sessionName ?? '';
   useEffect(() => {
+    setExpensesSynced(false);
+    setPaymentHistory([]);
     setExpenses([]);
     setFriends([]);
     setMembers({});
@@ -320,6 +331,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
       setFriends(cleanNames(data.roommates));
       setMembers(cleanMembers(data.members));
+      setPaymentHistory(activeSessionId === SOLO_ID ? [] : readPayments(data.payments));
       arrived('group');
     }, (err: FirestoreError) => {
       console.warn('[Firestore] Active group listener error:', err);
@@ -331,11 +343,16 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       collection(db!, 'expenses'),
       where('userId', '==', activeOwnerId),
       where('sessionId', '==', activeSessionId),
-    ), (snapshot: QuerySnapshot<DocumentData>) => {
+    ), { includeMetadataChanges: true }, (snapshot: QuerySnapshot<DocumentData>) => {
       if (!isMounted) return;
-      setExpenses(snapshot.docs.map(d => cleanExpense(d.id, d.data())));
+      setExpensesSynced(!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites);
+      if (snapshot.docChanges().length || snapshot.empty) {
+        setExpenses(snapshot.docs.map(d => cleanExpense(d.id, d.data())));
+      }
       arrived('expenses');
     }, (err: FirestoreError) => {
+      if (!isMounted) return;
+      setExpensesSynced(false);
       console.warn('[Firestore] Expenses listener error:', err);
       arrived('expenses');
     });
@@ -352,25 +369,31 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   // Saving to Firestore is handled explicitly in action handlers (e.g., handleAddRoommate, confirmAddCategory).
 
 
-  const summaryData = useMemo<SummaryData>(() => computeBalances(expenses, friends), [expenses, friends]);
+  const summaryData = useMemo<SummaryData>(() => computeBalances(expenses, friends, paymentHistory), [expenses, friends, paymentHistory]);
 
-  const settlements = useMemo<SettlementItem[]>(() => directSettlements(expenses, friends), [expenses, friends]);
+  const settlements = useMemo<SettlementItem[]>(() => directSettlements(expenses, friends, paymentHistory), [expenses, friends, paymentHistory]);
 
-  const addExpense = useCallback(async (input: NewExpenseInput): Promise<AddExpenseResult> => {
+  const addExpense = useCallback(async (input: NewExpenseInput, editing?: Expense): Promise<AddExpenseResult> => {
     if (!user) return { ok: false, error: 'Please sign in first.' };
     if (!activeSessionId || !activeOwnerId) return { ok: false, error: 'Your group is still loading. Try again in a moment.' };
     // Validate up front (same rules the floating bubble uses) so the user gets a specific message.
     const precheck = buildExpense(input, { friends, userId: user.uid, ownerId: activeOwnerId, sessionId: activeSessionId });
     if (!precheck.ok) return precheck;
     try {
-      // The realtime onSnapshot listener adds it to `expenses` (no local duplicate needed).
-      const { pendingSync } = await saveExpense(db!, precheck.expense);
+      if (editing) {
+        if (!expensesSynced || editing.userId !== activeOwnerId || editing.sessionId !== activeSessionId) {
+          return { ok: false, error: 'Wait for sync and reopen the expense.' };
+        }
+        await changeExpense(db, editing, precheck.expense, user.uid);
+        return { ok: true, pendingSync: false };
+      }
+      const pendingSync = await enqueueExpense(db!, user.uid, precheck.expense);
       return { ok: true, pendingSync };
     } catch (error) {
       console.error('Error adding expense:', error);
-      return { ok: false, error: 'Could not save. Please try again.' };
+      return { ok: false, error: editing ? 'Check your connection and reopen the latest expense.' : 'Could not save on this device. Please try again.' };
     }
-  }, [activeOwnerId, activeSessionId, friends, user]);
+  }, [activeOwnerId, activeSessionId, expensesSynced, friends, user]);
 
   const insertSession = useCallback(async (sessionName: string, sessionType: string): Promise<string | null> => {
     if (!user) return null;
@@ -465,6 +488,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const trimmed = name.trim();
     if (!trimmed) return 'Enter a name.';
     if (trimmed.toLowerCase() === POOL_NAME.toLowerCase()) return 'This name is used by the app. Try another.';
+    if (friends.length >= 100) return 'A group can have up to 100 people.';
     if (friends.some(f => f.toLowerCase() === trimmed.toLowerCase())) return `${trimmed} is already in this group.`;
     if (!activeOwnerId || !activeSessionId) return 'Your group is still loading. Try again in a moment.';
     setFriends([...friends, trimmed]);
@@ -477,11 +501,11 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return null;
   }, [activeOwnerId, activeSessionId, friends]);
 
-  const handleRemoveExpense = useCallback((id?: number) => {
+  const handleRemoveExpense = useCallback((id?: string) => {
     if (!id || !user) return;
     
     // Find the expense in our local state first
-    const expenseToDelete = expenses.find(expense => expense.id === id);
+    const expenseToDelete = expenses.find(expense => expense.firestoreId === id && !expense.archived);
     if (!expenseToDelete) {
       showMessage({
         title: 'Expense not found',
@@ -500,25 +524,20 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (!shouldDelete) return;
 
         try {
-          if (expenseToDelete.firestoreId) {
-            // If we have the Firestore ID, delete directly
-            const expenseDocRef = doc(db!, 'expenses', expenseToDelete.firestoreId);
-            await deleteDoc(expenseDocRef);
-          } else {
-            // Fallback to query if firestoreId is not available
-            const expensesRef = collection(db!, 'expenses');
-            const q = query(expensesRef, where('id', '==', id), where('userId', '==', user.uid));
-            const querySnapshot = await getDocs(q);
-            
-            if (!querySnapshot.empty) {
-              // Delete the found document
-              const docToDelete = querySnapshot.docs[0];
-              await deleteDoc(docToDelete.ref);
-            } else {
-              throw new Error('Expense document not found in Firestore');
-            }
-          }
-          // The listener removes it from `expenses`.
+          const saved = await changeExpense(db, expenseToDelete, null, user.uid);
+          let restored = false;
+          showMessage({
+            title: 'Expense deleted', message: expenseToDelete.description, durationMs: 8000,
+            actionLabel: 'Undo', onAction: async () => {
+              if (restored) return;
+              restored = true;
+              try {
+                await setDoc(doc(db, 'expenses', id), saved);
+              } catch {
+                showMessage({ title: 'Could not restore expense', message: 'Check your connection.', variant: 'error' });
+              }
+            },
+          });
         } catch (error) {
           console.error('Error removing expense:', error);
           showMessage({
@@ -532,24 +551,31 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const handleRemoveFriend = useCallback((mate: string) => {
     const hasJoined = Object.values(members).some(m => m.name === mate);
+    const keepName = settlements.some(p => p.from === mate || p.to === mate);
+    if (keepName && !hasJoined) {
+      showMessage({ title: 'Outstanding payments', message: 'Settle all payments involving this person first.', variant: 'warning' });
+      return;
+    }
     confirm({
-      title: 'Remove friend?',
-      message: hasJoined
+      title: keepName ? 'Revoke group access?' : 'Remove friend?',
+      message: keepName
+        ? `${mate} will lose access. Their name and pending payments will stay in the group.`
+        : hasJoined
         ? `${mate} will no longer be able to open this group. This will affect expense calculations.`
         : 'This will affect expense calculations.',
-      confirmLabel: 'Remove',
+      confirmLabel: keepName ? 'Revoke access' : 'Remove',
       destructive: true,
     }).then(async (shouldRemove) => {
       if (!shouldRemove || !uid || !activeSessionId || activeOwnerId !== uid) return;
       try {
         // The listener updates `friends` once the server has accepted it.
-        await removeFriend(db!, uid, activeSessionId, mate, members);
+        await removeFriend(db!, uid, activeSessionId, mate, members, keepName);
       } catch (error) {
         console.warn('Failed to remove friend:', error);
         showMessage({ title: 'Not removed', message: 'Check your internet connection and try again.', variant: 'error' });
       }
     });
-  }, [activeOwnerId, activeSessionId, confirm, members, showMessage, uid]);
+  }, [activeOwnerId, activeSessionId, confirm, members, settlements, showMessage, uid]);
 
   const loading = !!uid && (loadedUser !== uid || (activeSessionId ? loadedGroup !== activeSessionId : sessions.length > 0));
   const contextValue = useMemo<AppStateContextType>(() => ({
@@ -557,6 +583,8 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setActiveTab,
     handleTabChange,
     expenses,
+    expensesSynced: expensesSynced && !outbox.pending.length,
+    outbox,
     setExpenses,
     friends,
     setFriends,
@@ -564,6 +592,7 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     handleRemoveFriend,
     summaryData,
     settlements,
+    paymentHistory,
     categories,
     setCategories,
     isLoading: loading,
@@ -589,11 +618,14 @@ export const AppStateProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     activeTab,
     handleTabChange,
     expenses,
+    expensesSynced,
+    outbox,
     friends,
     addFriend,
     handleRemoveFriend,
     summaryData,
     settlements,
+    paymentHistory,
     categories,
     loading,
     addCategory,

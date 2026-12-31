@@ -25,8 +25,22 @@ export interface Expense {
   /** Set when a member added it to a group owned by someone else. */
   createdBy?: string;
   firestoreId?: string;
+  archived?: boolean;
+  editedAt?: number;
+  editedBy?: string;
   createdAt?: number;
   sessionId?: string;
+}
+
+export interface Payment {
+  id: string;
+  from: string;
+  to: string;
+  paise: number;
+  method: 'Cash' | 'UPI' | 'Bank';
+  date: string;
+  createdAt: number;
+  voidedAt?: number;
 }
 
 export interface Balance {
@@ -39,9 +53,7 @@ export interface SummaryData {
   [friend: string]: Balance;
 }
 
-export type SettlementItem =
-  | { text: string; key: string }
-  | { key: string; from: string; to: string; amount: number };
+export type SettlementItem = { key: string; from: string; to: string; amount: number };
 
 export interface ExpenseSession {
   sessionId: string; // Firestore document ID

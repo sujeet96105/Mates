@@ -82,3 +82,6 @@ android/app/key
 *.aab
 *.apk
 android/app/release/
+firebase-debug*.log
+gha-creds-*.json
+*-firebase-adminsdk-*.json

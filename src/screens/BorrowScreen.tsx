@@ -157,24 +157,35 @@ const RepaySheet: React.FC<{ loan: Loan | null; onClose: () => void }> = ({ loan
   const { solo } = useAppState();
   const [amount, setAmount] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const lock = React.useRef(false);
   const left = loan ? loanRemaining(loan) : 0;
 
   useEffect(() => {
     if (loan) { setAmount(String(loanRemaining(loan))); setError(null); }
   }, [loan]);
 
-  const save = () => {
+  const save = async () => {
     const paise = toPaise(amount);
-    if (!loan) return;
+    if (!loan || lock.current) return;
     if (!(paise > 0)) return setError('Enter the amount.');
     if (paise > toPaise(left)) return setError(`Only ${formatMoney(left)} is left to return.`);
-    addRepayment(loan.id, paise / 100);
-    onClose();
+    lock.current = true;
+    setSaving(true);
+    try {
+      await addRepayment(loan.id, paise / 100);
+      onClose();
+    } catch {
+      setError('Could not record repayment. Check your connection and the latest amount left.');
+    } finally {
+      lock.current = false;
+      setSaving(false);
+    }
   };
 
   return (
-    <Sheet visible={!!loan} title="Money returned" onClose={onClose}
-      footer={<><ErrorText text={error} /><Btn title="Save" onPress={save} /></>}>
+    <Sheet visible={!!loan} title="Money returned" onClose={() => { if (!saving) onClose(); }}
+      footer={<><ErrorText text={error} /><Btn title="Save" busy={saving} onPress={save} /></>}>
       <Txt tone="soft" style={s.lead}>{loan ? `${describe(loan, solo).from} to ${describe(loan, solo).to}. ${formatMoney(left)} left. If only a part came back, change the amount.` : ''}</Txt>
       <AmountField value={amount} onChangeText={t => { setAmount(cleanAmountInput(t)); setError(null); }} />
     </Sheet>

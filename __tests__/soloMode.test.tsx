@@ -44,7 +44,7 @@ async function start(saved: string[], active?: string) {
     } else if (ref.path === 'users/u1/joined' && trap) {
       next({ metadata: { fromCache: false }, docs: [{ id: 'solo', data: () => ({ groupName: 'My expenses', ownerUid: 'attacker' }) }] });
     } else if (ref.path !== 'users/u1') {
-      next({ metadata: { fromCache: false }, docs: [] });
+      next({ metadata: { fromCache: false, hasPendingWrites: false }, docs: [], empty: true, docChanges: () => [] });
     }
     return jest.fn();
   });

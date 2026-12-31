@@ -11,6 +11,7 @@ import org.json.JSONObject
 object BubblePrefs {
     const val PREFS_NAME = "MatesBubblePrefs"
     const val KEY_ENABLED = "bubbleEnabled"
+    const val KEY_OWNER_ID = "ownerId"
     const val KEY_USER_ID = "userId"
     const val KEY_USER_DISPLAY = "userDisplayName"
     const val KEY_SESSION_ID = "activeSessionId"

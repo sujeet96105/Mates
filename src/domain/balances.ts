@@ -5,7 +5,7 @@
 //  - balances across the group always sum to exactly 0,
 //  - settlements clear every balance exactly.
 import { POOL_NAME } from './types';
-import type { Balance, Expense, SettlementItem, SummaryData } from './types';
+import type { Balance, Expense, Payment, SettlementItem, SummaryData } from './types';
 
 /** True for expenses paid from the common pool (nobody paid from their own pocket). */
 export const isPoolExpense = (e: Pick<Expense, 'paidBy'>): boolean => e.paidBy?.trim() === POOL_NAME;
@@ -61,7 +61,7 @@ export function getParticipants(expense: Expense, friends: string[]): string[] {
   return Array.from(new Set([payer, ...others]));
 }
 
-function forEachSplit(expenses: Expense[], friends: string[], visit: (names: string[], amount: number, shares: number[]) => void) {
+function forEachSplit(expenses: Expense[], friends: string[], visit: (names: string[], amount: number, shares: number[], expense: Expense) => void) {
   dedupeExpenses(expenses).forEach((expense) => {
     if (isPoolExpense(expense)) return; // settled through the pool, not between people
     const amountPaise = toPaise(expense.amount);
@@ -69,25 +69,26 @@ function forEachSplit(expenses: Expense[], friends: string[], visit: (names: str
     const participants = getParticipants(expense, friends);
     if (participants.length === 0) return;
 
-    visit(participants, amountPaise, splitPaise(amountPaise, participants.length));
+    visit(participants, amountPaise, splitPaise(amountPaise, participants.length), expense);
   });
 }
 
-// Offset only reciprocal shares between the same two people.
-export function directSettlements(expenses: Expense[], friends: string[]): SettlementItem[] {
+// A repayment is a transfer, never a new expense. Subtract it only from
+// the matching pair, even when either person also owes a third member.
+export function directSettlements(expenses: Expense[], friends: string[], records: Payment[] = []): SettlementItem[] {
   const pairs = new Map<string, { first: string; second: string; net: number }>();
+  const add = (debtor: string, payer: string, paise: number) => {
+    const [first, second] = debtor < payer ? [debtor, payer] : [payer, debtor];
+    const key = JSON.stringify([first, second]);
+    const pair = pairs.get(key) ?? { first, second, net: 0 };
+    pair.net += debtor === first ? paise : -paise;
+    pairs.set(key, pair);
+  };
   forEachSplit(expenses, friends, (names, _, shares) => {
-    const payer = names[0];
-    for (let i = 1; i < names.length; i++) {
-      const debtor = names[i];
-      const [first, second] = debtor < payer ? [debtor, payer] : [payer, debtor];
-      const key = JSON.stringify([first, second]);
-      const pair = pairs.get(key) ?? { first, second, net: 0 };
-      pair.net += debtor === first ? shares[i] : -shares[i];
-      pairs.set(key, pair);
-    }
+    for (let i = 1; i < names.length; i++) add(names[i], names[0], shares[i]);
   });
-  const rows: { key: string; from: string; to: string; amount: number }[] = [];
+  records.forEach(p => { if (!p.voidedAt) add(p.from, p.to, -p.paise); });
+  const rows: SettlementItem[] = [];
   pairs.forEach(({ first, second, net }, key) => {
     if (net) rows.push({
       key, from: net > 0 ? first : second, to: net > 0 ? second : first,
@@ -105,7 +106,7 @@ export function directSettlements(expenses: Expense[], friends: string[]): Settl
  * `friends` (e.g. a removed friend) are included too when their balance is not zero, so the
  * group total always balances instead of money silently disappearing.
  */
-export function computeBalances(expenses: Expense[], friends: string[]): SummaryData {
+export function computeBalances(expenses: Expense[], friends: string[], records: Payment[] = []): SummaryData {
   const paid = new Map<string, number>();
   const owes = new Map<string, number>();
   const add = (map: Map<string, number>, name: string, paise: number) =>
@@ -116,18 +117,25 @@ export function computeBalances(expenses: Expense[], friends: string[]): Summary
     shares.forEach((share, i) => add(owes, participants[i], share));
   });
 
+  const transfers = new Map<string, number>();
+  records.forEach(p => {
+    if (p.voidedAt) return;
+    add(transfers, p.from, p.paise);
+    add(transfers, p.to, -p.paise);
+  });
+
   // No prototype: a person may be called "constructor" or "__proto__".
   const result: SummaryData = Object.create(null);
   const build = (name: string): Balance => {
     const p = paid.get(name) ?? 0;
     const o = owes.get(name) ?? 0;
-    return { paid: fromPaise(p), owes: fromPaise(o), balance: fromPaise(p - o) };
+    return { paid: fromPaise(p), owes: fromPaise(o), balance: fromPaise(p - o + (transfers.get(name) ?? 0)) };
   };
 
   friends.forEach((name) => {
     result[name] = build(name);
   });
-  new Set([...paid.keys(), ...owes.keys()]).forEach((name) => {
+  new Set([...paid.keys(), ...owes.keys(), ...transfers.keys()]).forEach((name) => {
     if (result[name] !== undefined) return;
     const b = build(name);
     if (b.balance !== 0) result[name] = b;
@@ -135,45 +143,29 @@ export function computeBalances(expenses: Expense[], friends: string[]): Summary
   return result;
 }
 
-/**
- * Greedy settlement: largest debtor pays largest creditor until every balance is cleared.
- * Produces at most (people - 1) payments. Works in paise, so payments clear balances exactly.
- * Considers everyone in `summaryData` (not just `friends`), so removed friends still settle.
- */
-export function computeSettlements(summaryData: SummaryData, _friends?: string[]): SettlementItem[] {
-  const creditors: { name: string; amount: number }[] = [];
-  const debtors: { name: string; amount: number }[] = [];
-  Object.keys(summaryData).forEach((name) => {
-    const paise = toPaise(summaryData[name]?.balance);
-    if (paise > 0) creditors.push({ name, amount: paise });
-    else if (paise < 0) debtors.push({ name, amount: -paise });
-  });
-  creditors.sort((a, b) => b.amount - a.amount);
-  debtors.sort((a, b) => b.amount - a.amount);
-
-  const settlementItems: SettlementItem[] = [];
-  if (creditors.length > 0 && debtors.length > 0) {
-    settlementItems.push({ text: 'Recommended Settlements', key: 'header' });
-  } else {
-    settlementItems.push({ text: 'No settlements needed at this time', key: 'no-settlements' });
+export function totalsFor(rows: SettlementItem[], name: string) {
+  let incoming = 0, outgoing = 0;
+  for (const row of rows) {
+    if (row.from === name) outgoing += toPaise(row.amount);
+    if (row.to === name) incoming += toPaise(row.amount);
   }
+  return { incoming: incoming / 100, outgoing: outgoing / 100 };
+}
 
-  let c = 0;
-  let d = 0;
-  while (c < creditors.length && d < debtors.length) {
-    const creditor = creditors[c];
-    const debtor = debtors[d];
-    const amount = Math.min(creditor.amount, debtor.amount);
-    settlementItems.push({
-      key: `payment-${d}-${c}`,
-      from: debtor.name,
-      to: creditor.name,
-      amount: fromPaise(amount),
+export function breakdown(expenses: Expense[], friends: string[], records: Payment[], from: string, to: string) {
+  const lines: { title: string; date: string; paise: number }[] = [];
+  forEachSplit(expenses, friends, (names, _, shares, expense) => {
+    const payer = names[0];
+    if (payer !== from && payer !== to) return;
+    const i = names.indexOf(payer === to ? from : to);
+    if (i > 0 && shares[i]) lines.push({
+      title: expense.description, date: expense.date, paise: payer === to ? shares[i] : -shares[i],
     });
-    creditor.amount -= amount;
-    debtor.amount -= amount;
-    if (creditor.amount === 0) c++;
-    if (debtor.amount === 0) d++;
+  });
+  for (const p of records) {
+    if (p.voidedAt) continue;
+    const sign = p.from === from && p.to === to ? -1 : p.from === to && p.to === from ? 1 : 0;
+    if (sign) lines.push({ title: p.method + ' payment', date: p.date, paise: sign * p.paise });
   }
-  return settlementItems;
+  return lines.sort((a, b) => b.date.localeCompare(a.date));
 }

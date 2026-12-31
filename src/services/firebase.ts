@@ -1,7 +1,9 @@
 // firebase.ts - Firebase initialization with Auth and Firestore
 import { initializeApp, getApps, FirebaseApp } from "firebase/app";
 import { initializeFirestore, Firestore, setLogLevel } from "firebase/firestore";
-import { deleteAllUserData } from "../data/deleteUserData";
+import FloatingBubble from '../native/FloatingBubble';
+import { clearDrafts } from '../data/outbox';
+import { requestAccountDeletion } from "../data/deleteUserData";
 import {
   initializeAuth,
   getAuth,
@@ -14,7 +16,6 @@ import {
   sendPasswordResetEmail,
   sendEmailVerification,
   getReactNativePersistence,
-  deleteUser,
   EmailAuthProvider,
   reauthenticateWithCredential
 } from "firebase/auth";
@@ -182,7 +183,7 @@ const subscribeToAuthChanges = (callback: (user: User | null) => void) =>
 // Account deletion
 // ----------------------
 
-let confirmedAt = 0;
+let confirmed: { uid: string; at: number } | null = null;
 
 /**
  * Checks the password. Must succeed before `deleteAccountAndData`: Firebase refuses to delete an
@@ -191,18 +192,28 @@ let confirmedAt = 0;
 const confirmPassword = async (password: string): Promise<void> => {
   const user = auth.currentUser;
   if (!user?.email) throw new Error('No user is signed in');
+  confirmed = null;
   await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
-  confirmedAt = Date.now();
+  confirmed = { uid: user.uid, at: Date.now() };
 };
 
-/** Deletes the user's data and then the account. Refuses unless the password was just confirmed. */
+// Never erase Firestore data from a client whose Auth deletion may still fail.
 const deleteAccountAndData = async (): Promise<void> => {
   const user = auth.currentUser;
-  if (!user) throw new Error('No user is signed in');
-  if (Date.now() - confirmedAt > 2 * 60 * 1000) throw new Error('Password not confirmed');
-  confirmedAt = 0;
-  await deleteAllUserData(db, user.uid, user.email!);
-  await deleteUser(user);
+  const proof = confirmed;
+  confirmed = null;
+  if (!user || proof?.uid !== user.uid || Date.now() < proof.at || Date.now() - proof.at > 120000) {
+    throw new Error('Password not confirmed');
+  }
+  await requestAccountDeletion(db, auth, user);
+  // Auth deletion is final. A local storage error must not report it as failed.
+  try {
+    const queued = await FloatingBubble.getPendingExpenses();
+    FloatingBubble.removePendingExpenses(queued.filter(row => row.userId === proof.uid).map(row => row.queueId));
+  } catch {
+    console.warn('Could not clear local bubble entries');
+  }
+  await clearDrafts(proof.uid).catch(() => console.warn('Could not clear local drafts'));
 };
 
 export {

@@ -22,6 +22,7 @@ class MainApplication : Application(), ReactApplication {
               // add(MyReactNativePackage())
               add(PdfSaverPackage())
               add(FloatingBubblePackage())
+              add(PlayUpdatePackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

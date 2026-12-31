@@ -1,9 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { deleteField, doc, onSnapshot, setDoc, updateDoc } from 'firebase/firestore';
+import { deleteField, doc, onSnapshot, runTransaction, setDoc, updateDoc } from 'firebase/firestore';
 import { db } from '../services/firebase';
 import { useAppState } from './AppStateProvider';
 import { useAppMessage } from '../ui/AppMessage';
 import type { Contribution } from '../domain/pool';
+import { toPaise } from '../domain/balances';
+import { loanRemaining } from '../domain/loans';
 import type { Loan, Repayment } from '../domain/loans';
 import { cleanContributions, cleanLoans } from '../data/clean';
 import { groupRef } from '../data/sharing';
@@ -28,7 +30,7 @@ interface GroupMoneyValue {
   closeMonth: (month: string, totals: Omit<ClosedMonth, 'closedAt'>) => void;
   reopenMonth: (month: string) => void;
   addLoan: (loan: Pick<Loan, 'borrower' | 'lender' | 'amount' | 'note' | 'date'>) => void;
-  addRepayment: (loanId: string, amount: number) => void;
+  addRepayment: (loanId: string, amount: number) => Promise<void>;
   removeLoan: (id: string) => void;
 }
 
@@ -36,7 +38,7 @@ const noop = () => {};
 const EMPTY: GroupMoneyValue = {
   poolEnabled: false, contributions: [], closedMonths: {}, loans: [],
   setPoolEnabled: noop, addContributions: noop, removeContribution: noop, closeMonth: noop,
-  reopenMonth: noop, addLoan: noop, addRepayment: noop, removeLoan: noop,
+  reopenMonth: noop, addLoan: noop, addRepayment: async () => {}, removeLoan: noop,
 };
 
 const GroupMoneyContext = createContext<GroupMoneyValue>(EMPTY);
@@ -107,13 +109,21 @@ export const GroupMoneyProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const id = newId();
       return setDoc(ref, { loans: { [id]: { ...loan, amount: round2(loan.amount), id, createdAt: Date.now() } } }, { merge: true });
     }),
-    addRepayment: (loanId, amount) => run(ref => {
+    addRepayment: async (loanId, amount) => {
+      if (!activeOwnerId || !activeSessionId || !/^[a-zA-Z0-9_-]+$/.test(loanId)) throw new Error('No active loan');
+      const ref = groupRef(db, activeOwnerId, activeSessionId);
       const id = newId();
       const repayment: Repayment = { id, amount: round2(amount), date: todayKey(), createdAt: Date.now() };
-      return setDoc(ref, { loans: { [loanId]: { repayments: { [id]: repayment } } } }, { merge: true });
-    }),
+      await runTransaction(db, async tx => {
+        const data = (await tx.get(ref)).data();
+        const loan = cleanLoans(data?.loans).find(l => l.id === loanId);
+        if (!loan || !Number.isSafeInteger(toPaise(amount)) || toPaise(amount) <= 0 ||
+            toPaise(amount) > toPaise(loanRemaining(loan))) throw new Error('Check remaining amount');
+        tx.update(ref, { [`loans.${loanId}.repayments.${id}`]: repayment });
+      });
+    },
     removeLoan: id => run(ref => updateDoc(ref, `loans.${id}`, deleteField())),
-  }), [stored, run]);
+  }), [stored, run, activeOwnerId, activeSessionId]);
 
   return <GroupMoneyContext.Provider value={value}>{children}</GroupMoneyContext.Provider>;
 };

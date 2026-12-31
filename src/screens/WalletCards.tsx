@@ -79,7 +79,7 @@ export const WalletCards: React.FC<WalletCardsProps> = ({ solo, groupName, soloS
   const back = solo ? colors.primaryDark : soloColor;
   const backName = solo ? groupName : 'My expenses';
   const backSpent = solo ? groupSpent : soloSpent;
-  const spentText = backSpent === null ? '' : `${formatMoney(backSpent)} spent`;
+  const spentText = backSpent === null ? 'Switch' : `Last seen ${formatMoney(backSpent)}`;
   const slide = (from: number, scale: number) => ({
     transform: [
       { translateY: move.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) },
@@ -91,7 +91,7 @@ export const WalletCards: React.FC<WalletCardsProps> = ({ solo, groupName, soloS
     <View>
       <Animated.View style={[s.back, { backgroundColor: back }, slide(44, 1.05)]}>
         <TouchableOpacity style={s.backRow} onPress={onSwitch} activeOpacity={0.7} accessibilityRole="button"
-          accessibilityLabel={`Switch to ${backName}${spentText ? `, ${spentText} this month` : ''}`}>
+          accessibilityLabel={`Switch to ${backName}${backSpent !== null ? `, ${spentText} this month` : ''}`}>
           <Buddies solo={!solo} size={26} />
           <Txt bold size={15} lines={1} style={[s.white, s.flex]}>{backName}</Txt>
           <Txt bold size={15} lines={1} style={s.white}>{spentText}</Txt>
