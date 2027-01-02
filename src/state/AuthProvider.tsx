@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
-  confirmPassword, deleteAccountAndData, EmailNotVerifiedError, loginUser, registerUser, resetPassword, signOut,
+  auth, googleAuth, confirmIdentity, deleteAccountAndData, EmailNotVerifiedError, loginUser, registerUser, resetPassword, signOut,
   subscribeToAuthChanges, updateUserProfile,
 } from '../services/firebase';
 import { useAppMessage } from '../ui/AppMessage';
@@ -15,16 +15,26 @@ interface AuthContextType {
   isLoading: boolean;
   login: (email: string, password: string) => Result;
   register: (email: string, password: string, displayName: string) => Result;
+  googleLogin: () => Result;
+  linkGoogle: () => Result;
   logout: () => Promise<void>;
   resetUserPassword: (email: string) => Result;
   updateProfile: (displayName: string) => Result;
-  /** Checks the password before anything is deleted. */
+  /** Checks the current identity before anything is deleted. */
   deleteAccount: (password: string) => Result;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const MESSAGES: Record<string, string> = {
+  'google/cancelled': 'Google verification cancelled.',
+  'google/no-account': 'Add a Google account to your device and try again.',
+  'google/unavailable': 'Google sign-in is unavailable. Check Google Play services or use email.',
+  'google/mismatch': 'Choose the same Google email as your Bill Buddy account.',
+  'google/unverified': 'Google could not verify this email. Use email login.',
+  'auth/operation-not-allowed': 'This sign-in method is disabled. Try email login.',
+  'auth/account-exists-with-different-credential': 'Log in with your password, then choose Link Google in Profile.',
+  'auth/credential-already-in-use': 'This Google account is linked to another account. Your records were not moved.',
   'auth/invalid-credential': 'Incorrect email or password.',
   'auth/wrong-password': 'Incorrect email or password.',
   'auth/user-not-found': 'Incorrect email or password.',
@@ -67,6 +77,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return errorText(error);
     }
   }, []);
+
+  const googleLogin = useCallback(async (): Result => {
+    try {
+      await googleAuth(auth);
+      return null;
+    } catch (error: any) {
+      if (error?.code === 'google/cancelled') return null;
+      if (error?.code === 'auth/invalid-credential') return 'Google sign-in failed. Please use email login.';
+      return errorText(error);
+    }
+  }, []);
+
+  const linkGoogle = useCallback(async (): Result => {
+    if (!user) return 'Log in first.';
+    try {
+      await googleAuth(auth, user);
+      refresh(n => n + 1);
+      showMessage({ title: 'Google linked', message: 'You can now sign in either way.', variant: 'success' });
+      return null;
+    } catch (error) {
+      return errorText(error);
+    }
+  }, [user, showMessage]);
 
   const register = useCallback(async (email: string, password: string, displayName: string): Result => {
     try {
@@ -114,7 +147,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteAccount = useCallback(async (password: string): Result => {
     try {
-      await confirmPassword(password);
+      await confirmIdentity(password);
     } catch (error: any) {
       return error?.code === 'auth/invalid-credential' || error?.code === 'auth/wrong-password' ? 'Incorrect password.' : errorText(error);
     }
@@ -135,9 +168,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // While deleting, the rest of the app sees nobody signed in. Otherwise it would notice the missing
   // groups and create a new default one, which would stay behind after the account is gone.
   const value = useMemo<AuthContextType>(
-    () => ({ user: deleting ? null : user, isLoading: isLoading || deleting, login, register, logout, resetUserPassword, updateProfile, deleteAccount }),
+    () => ({ user: deleting ? null : user, isLoading: isLoading || deleting, login, register, googleLogin, linkGoogle, logout, resetUserPassword, updateProfile, deleteAccount }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `version`: the same user object with a new name
-    [user, version, deleting, isLoading, login, register, logout, resetUserPassword, updateProfile, deleteAccount],
+    [user, version, deleting, isLoading, login, register, googleLogin, linkGoogle, logout, resetUserPassword, updateProfile, deleteAccount],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

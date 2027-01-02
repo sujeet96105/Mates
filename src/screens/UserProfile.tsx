@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ActivityIndicator, Linking, StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { googleAvailable, googleOnly } from '../native/GoogleLogin';
 import { useAuth } from '../state/AuthProvider';
 import { useBubbleSettings } from '../state/BubbleProvider';
 import { useTheme } from '../theme/useTheme';
@@ -32,7 +33,7 @@ const Setting: React.FC<{
 };
 
 const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> = ({ onOpenGuide, onLogout }) => {
-  const { user, updateProfile, deleteAccount } = useAuth();
+  const { user, updateProfile, deleteAccount, linkGoogle } = useAuth();
   const { colors } = useTheme();
   const bubble = useBubbleSettings();
   const [editing, setEditing] = useState(false);
@@ -44,7 +45,17 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
 
+  const [linking, setLinking] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   if (!user) return null;
+  const verifyGoogle = googleOnly(user);
+  const linked = user.providerData?.some(p => p.providerId === 'google.com');
+  const connect = async () => {
+    if (linking) return;
+    setLinking(true);
+    setLinkError(await linkGoogle());
+    setLinking(false);
+  };
   const shownName = user.displayName?.trim() || 'Add your name';
 
   const openEdit = () => {
@@ -65,7 +76,7 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
   const openDelete = () => { setPassword(''); setDeleteError(null); setDeleting(true); };
 
   const remove = async () => {
-    if (!password) return setDeleteError('Enter your password.');
+    if (!verifyGoogle && !password) return setDeleteError('Enter your password.');
     setChecking(true);
     const error = await deleteAccount(password);
     setChecking(false);
@@ -123,7 +134,14 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
 
         <Heading>Account</Heading>
         <Card>
-          <Setting icon="logout" title="Log out" text="Your data stays saved in your account" onPress={onLogout} />
+          {googleAvailable && <>
+            <Setting icon="mail" title={linked ? 'Google linked' : 'Link Google'}
+              text={linked ? user.email ?? '' : 'Use the same email to keep all your expenses.'}
+              onPress={linked ? undefined : connect}
+              right={linking ? <ActivityIndicator /> : linked ? <Icon name="check" color={colors.primary} /> : undefined} />
+            <ErrorText text={linkError} />
+          </>}
+          <Setting divider={googleAvailable} icon="logout" title="Log out" text="Your data stays saved in your account" onPress={onLogout} />
           <Setting divider danger icon="trash" title="Delete my account" text="Deletes your account and all its data" onPress={openDelete} />
         </Card>
       </Screen>
@@ -134,14 +152,15 @@ const UserProfile: React.FC<{ onOpenGuide: () => void; onLogout: () => void }> =
           onChangeText={t => { setName(t); setNameError(null); }} onSubmitEditing={save} />
       </Sheet>
 
-      <Sheet visible={deleting} title="Delete your account?" onClose={() => setDeleting(false)}
+      <Sheet visible={deleting} title="Delete your account?" onClose={() => !checking && setDeleting(false)}
         footer={<><ErrorText text={deleteError} /><Btn kind="danger" icon="trash" title="Delete forever" busy={checking} onPress={remove} /></>}>
         <Txt tone="soft">Your sign-in will be deleted first. After verification, your groups, expenses, pool and loans will be permanently removed. Friends will lose access to those groups. Records in groups owned by others stay there. You cannot undo this.</Txt>
         <Btn small kind="outline" title="Request deletion by email" onPress={() =>
           Linking.openURL('mailto:billbuddy87@gmail.com?subject=Account%20and%20Data%20Deletion')
             .catch(() => setDeleteError('Email billbuddy87@gmail.com from your registered address.'))} />
-        <PasswordField label="Enter your password to confirm" placeholder="Password" value={password}
-          onChangeText={t => { setPassword(t); setDeleteError(null); }} />
+        {verifyGoogle ? <Txt bold>After tapping Delete forever, choose {user.email} to confirm deletion with Google.</Txt> :
+          <PasswordField label="Enter your password to confirm" placeholder="Password" value={password}
+          onChangeText={t => { setPassword(t); setDeleteError(null); }} />}
       </Sheet>
     </>
   );

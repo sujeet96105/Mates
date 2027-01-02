@@ -3,9 +3,11 @@ import ReactTestRenderer, { act } from 'react-test-renderer';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 const mockAuth = {
+  googleLogin: jest.fn(() => Promise.resolve(null)),
   login: jest.fn((): Promise<string | null> => Promise.resolve(null)), register: jest.fn(() => Promise.resolve(null)),
   resetUserPassword: jest.fn(() => Promise.resolve(null)),
 };
+jest.mock('../src/native/GoogleLogin', () => ({ googleAvailable: true }));
 jest.mock('../src/services/firebase', () => ({ db: {}, auth: {} }));
 jest.mock('../src/state/AuthProvider', () => ({ useAuth: () => mockAuth }));
 import { AuthContainer } from '../src/screens/AuthScreens';
@@ -44,4 +46,15 @@ it('checks the sign-up form and then says to check the email', async () => {
   await press('Create account');
   expect(mockAuth.register).toHaveBeenCalledWith('aman@gmail.com', '12345678', 'Aman');
   expect(shown()).toContain('Check your email');
+});
+
+it('offers Google without requiring a password on both tabs', async () => {
+  for (const mode of ['Log in', 'Sign up']) {
+    tab(mode);
+    await act(async () => {
+      await tree.root.findAll(n => n.props.accessibilityLabel === 'Continue with Google' && n.props.onPress)[0].props.onPress();
+    });
+  }
+  expect(mockAuth.googleLogin).toHaveBeenCalledTimes(2);
+  expect(mockAuth.register).not.toHaveBeenCalled();
 });

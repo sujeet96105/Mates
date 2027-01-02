@@ -1,3 +1,5 @@
+import { googleOnly } from '../native/GoogleLogin';
+import { clearGoogleSession, googleAuth } from './googleAuth';
 // firebase.ts - Firebase initialization with Auth and Firestore
 import { initializeApp, getApps, FirebaseApp } from "firebase/app";
 import { initializeFirestore, Firestore, setLogLevel } from "firebase/firestore";
@@ -158,6 +160,7 @@ const loginUser = async (email: string, password: string): Promise<void> => {
 
 const signOut = async () => {
   await firebaseSignOut(auth);
+  clearGoogleSession();
   return true;
 };
 
@@ -186,14 +189,18 @@ const subscribeToAuthChanges = (callback: (user: User | null) => void) =>
 let confirmed: { uid: string; at: number } | null = null;
 
 /**
- * Checks the password. Must succeed before `deleteAccountAndData`: Firebase refuses to delete an
+ * Checks the current identity. Must succeed before `deleteAccountAndData`: Firebase refuses to delete an
  * account after an old login, and by then the data would already be gone.
  */
-const confirmPassword = async (password: string): Promise<void> => {
+const confirmIdentity = async (password: string): Promise<void> => {
   const user = auth.currentUser;
   if (!user?.email) throw new Error('No user is signed in');
   confirmed = null;
-  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  if (googleOnly(user)) {
+    await googleAuth(auth, user, true);
+  } else {
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+  }
   confirmed = { uid: user.uid, at: Date.now() };
 };
 
@@ -203,9 +210,10 @@ const deleteAccountAndData = async (): Promise<void> => {
   const proof = confirmed;
   confirmed = null;
   if (!user || proof?.uid !== user.uid || Date.now() < proof.at || Date.now() - proof.at > 120000) {
-    throw new Error('Password not confirmed');
+    throw new Error('Identity not confirmed');
   }
   await requestAccountDeletion(db, auth, user);
+  clearGoogleSession();
   // Auth deletion is final. A local storage error must not report it as failed.
   try {
     const queued = await FloatingBubble.getPendingExpenses();
@@ -225,6 +233,7 @@ export {
   resetPassword,
   updateUserProfile,
   subscribeToAuthChanges,
-  confirmPassword,
+  googleAuth,
+  confirmIdentity,
   deleteAccountAndData
 };

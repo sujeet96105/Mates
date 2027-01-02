@@ -23,6 +23,7 @@ class MainApplication : Application(), ReactApplication {
               add(PdfSaverPackage())
               add(FloatingBubblePackage())
               add(PlayUpdatePackage())
+              add(GoogleLoginPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

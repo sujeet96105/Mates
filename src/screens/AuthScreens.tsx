@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { BackHandler, Image, KeyboardAvoidingView, ScrollView, StyleSheet, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isValidEmail, normalizeEmail } from '../data/sharing';
+import { googleAvailable } from '../native/GoogleLogin';
+import Svg, { Path } from 'react-native-svg';
 import { useAuth } from '../state/AuthProvider';
 import { useTheme } from '../theme/useTheme';
 import { Icon } from '../ui/Icon';
@@ -21,7 +23,7 @@ const TITLES: Record<Mode, [string, string]> = {
 
 /** Log in, sign up and reset password in one form, so a typed email is kept when switching. */
 export const AuthContainer: React.FC = () => {
-  const { login, register, resetUserPassword } = useAuth();
+  const { login, register, googleLogin, resetUserPassword } = useAuth();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { wide } = useLayout();
@@ -42,6 +44,20 @@ export const AuthContainer: React.FC = () => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { go('login'); return true; });
     return () => sub.remove();
   }, [mode]);
+
+  const [choosing, setChoosing] = useState(false);
+  const chooseGoogle = async () => {
+    if (busy) return;
+    setBusy(true);
+    setChoosing(true);
+    setError(null);
+    try {
+      setError(await googleLogin());
+    } finally {
+      setChoosing(false);
+      setBusy(false);
+    }
+  };
 
   const submit = async () => {
     if (busy) return;
@@ -105,7 +121,7 @@ export const AuthContainer: React.FC = () => {
                 returnKeyType={mode === 'forgot' ? 'send' : 'next'} submitBehavior={mode === 'forgot' ? 'blurAndSubmit' : 'submit'}
                 onSubmitEditing={mode === 'forgot' ? submit : () => passwordRef.current?.focus()} />
               {mode !== 'forgot' && (
-                <PasswordField label="Password" placeholder={mode === 'register' ? 'At least 6 characters' : 'Your password'} inputRef={passwordRef}
+                <PasswordField label="Password" placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'} inputRef={passwordRef}
                   value={password} onChangeText={typed(setPassword)} autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                   returnKeyType="done" onSubmitEditing={submit} />
               )}
@@ -116,7 +132,18 @@ export const AuthContainer: React.FC = () => {
               )}
               <View style={s.submit}>
                 <ErrorText text={error} />
-                <Btn title={mode === 'login' ? 'Log in' : mode === 'register' ? 'Create account' : 'Send reset link'} busy={busy} onPress={submit} />
+                <Btn title={mode === 'login' ? 'Log in' : mode === 'register' ? 'Create account' : 'Send reset link'} busy={busy && !choosing} disabled={choosing} onPress={submit} />
+                {googleAvailable && mode !== 'forgot' && (
+                  <TouchableOpacity style={s.google} disabled={busy} onPress={chooseGoogle} accessibilityRole="button" accessibilityLabel="Continue with Google">
+                    <Svg width={20} height={20} viewBox="0 0 18 18">
+                      <Path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.49h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.91c1.7-1.57 2.69-3.88 2.69-6.63Z" />
+                      <Path fill="#34A853" d="M9 18c2.43 0 4.47-.81 5.96-2.17l-2.91-2.26c-.81.54-1.84.86-3.05.86a5.4 5.4 0 0 1-5.07-3.74H.92v2.33A9 9 0 0 0 9 18Z" />
+                      <Path fill="#FBBC05" d="M3.93 10.69a5.4 5.4 0 0 1 0-3.38V4.98H.92a9 9 0 0 0 0 8.04Z" />
+                      <Path fill="#EA4335" d="M9 3.57c1.32 0 2.51.45 3.44 1.34l2.58-2.58A8.64 8.64 0 0 0 9 0 9 9 0 0 0 .92 4.98l3.01 2.33A5.4 5.4 0 0 1 9 3.57Z" />
+                    </Svg>
+                    <Txt bold style={s.googleText}>{choosing ? 'Connecting…' : 'Continue with Google'}</Txt>
+                  </TouchableOpacity>
+                )}
                 {mode === 'forgot' && <Btn kind="outline" title="Back to log in" disabled={busy} onPress={() => go('login')} />}
               </View>
             </View>
@@ -140,6 +167,8 @@ const s = StyleSheet.create({
   white: { color: '#FFFFFF' },
   form: { marginTop: -16 }, // the first label brings its own space
   forgot: { alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center' },
+  google: { minHeight: 50, padding: 12, flexDirection: 'row', gap: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#747775' },
+  googleText: { color: '#1F1F1F', flexShrink: 1 },
   submit: { marginTop: 14, gap: 10 },
   sent: { alignItems: 'center', gap: 8, paddingVertical: 8 },
   mail: { width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 6 },
